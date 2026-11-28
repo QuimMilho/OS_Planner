@@ -100,3 +100,36 @@ Tick a phase only when its **Definition of done** (see [overview.md](overview.md
   - [x] operations: health per part, metrics, structured scrubbed logs, request ids, rate-limit factor, secret checks, backup/restore (rehearsed)
   - [x] documentation (README, generated configuration reference, CHANGELOG, security review), demo seed, the full-journey e2e
   - [ ] manual: pt-PT review by a native speaker, restore on a clean machine, a second person stands up two instances from the README, security sign-off (acceptance 9, 10), the release itself (publish desktop builds, tag)
+
+Added 2026-11-28 (after the first production deployment): fixes and extras requested by the project owner.
+
+- [ ] **Phase 18**: [Navigation and channel-ordering fixes](phase-18.md)
+  - [ ] the rail lights one item only: Home is no longer selected on DMs or Discovery (`NavContext.section`, `aria-current`)
+  - [ ] voice channels can be dragged (with the people under them); drop positions are exact (also with voice off)
+  - [ ] categories can be reordered
+  - [ ] tests: web e2e (rail, drag voice, drag category), server reorder with a voice channel and a category
+- [ ] **Phase 19**: [Board label tabs and exclusive sub-labels](phase-19.md)
+  - [ ] sub-labels (`sprint:01` under `sprint`): one level, child in the parent's space, exclusive per family, two-part chip
+  - [ ] shared board tabs from labels, sub-tabs (All, each child, None), address and device memory, Board and List views
+  - [ ] "group labels named `parent:value`" tool (dry run first); list grouping by family
+  - [ ] offline: label sets normalized (never rejected), sorted in the merge, tabs synced (Dexie v10)
+  - [ ] tests: shared, server (+ two migrations), web e2e
+- [ ] **Phase 20**: [Voice sound effects](phase-20.md)
+  - [ ] CC0 sound files (join, leave, stream start/stop, mute, deafen, moderation, connection), lazy and offline
+  - [ ] per-device settings: volume, a switch per group, preview; respects speaker and deafen
+  - [ ] no double join sound on reconnect or move
+  - [ ] tests: web e2e with the real media server (`os-planner:sound` event log), bundle check
+  - [ ] manual: headset and non-default speaker
+- [ ] **Phase 21**: [Camera backgrounds](phase-21.md)
+  - [ ] blur (light/strong), preset images, own images (on the device only)
+  - [ ] self-hosted MediaPipe model and WASM, `'wasm-unsafe-eval'` in the CSP (server, e2e harness, README, nginx gzip)
+  - [ ] live preview in Settings, menu on the call bar, failure falls back to plain camera
+  - [ ] tests: server CSP, web e2e with a fake camera, bundle check
+  - [ ] manual: real webcam and the Electron shell
+- [ ] **Phase 22**: [Multi-factor authentication](phase-22.md)
+  - [ ] TOTP (authenticator app), email code, passkeys (second factor and passwordless), recovery codes
+  - [ ] login challenge, `amr` on sessions, lockout and security emails
+  - [ ] `MFA_REQUIRED=off|admins|all`; team policy masks elevated permissions for members without a strong factor
+  - [ ] Settings → Security, admin reset, enrollment screen
+  - [ ] tests: shared (RFC vectors, permission mask), server (+ migration, authz), web e2e (virtual authenticator)
+  - [ ] manual: real authenticator app and hardware key; Windows Hello, macOS and Linux behaviour in the desktop app

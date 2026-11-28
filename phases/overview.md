@@ -1,6 +1,6 @@
 # OS_Planner: collaboration roadmap, overview
 
-This folder plans the next stage of OS_Planner as 18 phases (0–17). Read this file first. Each `phase-N.md` is self-contained but relies on the decisions, architecture and conventions below. `todo.md` is the checklist.
+This folder plans the next stage of OS_Planner as 23 phases (0–22; phases 18–22 were added on 2026-11-28 after the first production deployment). Read this file first. Each `phase-N.md` is self-contained but relies on the decisions, architecture and conventions below. `todo.md` is the checklist.
 
 Today OS_Planner is a single-user app: User → Notebooks → Categories → Pages, offline-first, with an OS_Planner server (NestJS + MySQL), an Angular PWA and an Electron shell. The roadmap adds themes, teams, projects, chat, boards, a calendar, sharing, real-time co-editing and quotas, without breaking the rules in `notes-app-constraints` (website first, MySQL, TipTap JSON, offline sync).
 
@@ -22,6 +22,9 @@ Today OS_Planner is a single-user app: User → Notebooks → Categories → Pag
 | Extras | Personal boards/tasks, recurring meetings (RRULE, exceptions) with RSVP, team audit log, voice/video channels. |
 | Quotas | Env defaults plus per-user/team/project overrides set by an instance admin. A `QuotaPolicy` interface lets plans/billing replace this later. Project usage counts toward its team. |
 | Themes | light, dark, purple, red, green, blue, dark blue. Stored per account and restored at login. Nothing chosen → OS light/dark. Coloured themes are dark, with the colour as accent; the background does not have to be the main colour. |
+| Labels (phase 19) | Sub-labels are one level (`sprint` → `sprint:01`), live in the parent's space and are **exclusive**: a task holds one label per family (offline merges normalize, never reject). Board tabs are **saved label filters shared by everyone who sees the board** (`MANAGE_BOARDS` edits them); a parent-label tab has sub-tabs. |
+| Voice extras (phases 20, 21) | Sound effects are **CC0 audio files** with per-event switches (per device). Camera backgrounds are blur (light/strong), preset images and the person's own images (on the device only); segmentation runs in the browser with a self-hosted model (CSP gains `'wasm-unsafe-eval'`). Screen shares are not processed. |
+| MFA (phase 22) | Methods: TOTP, email code (a weak factor), passkeys (second factor and passwordless), recovery codes; no SMS. Opt-in per person; `MFA_REQUIRED=off\|admins\|all`; a team can require it, which **masks elevated permissions** for members without a strong factor (the owner is protected by rules, not masking). Sessions carry `amr`. |
 
 ## 2. Architecture
 
@@ -136,5 +139,10 @@ Rules: every acceptance criterion names its layer; every authorization rule has 
         (10,12,13) ──► 15
               6,7 ──► 16
                   all ──► 17
+              7,8,16 ──► 18
+              12,15 ──► 19
+                 16 ──► 20
+                 16 ──► 21
+                 17 ──► 22
 ```
-Strict chains: 3 → 4 → 5 and 6 → 7. Phases 12–14 may start as soon as 6 is done. Phase 1 (themes) is independent and can ship early.
+Strict chains: 3 → 4 → 5 and 6 → 7. Phases 12–14 may start as soon as 6 is done. Phase 1 (themes) is independent and can ship early. Phases 18–22 are independent of each other and can be built in any order; 18 (two bugs) is the quickest win and 22 touches the most code (auth, permission engine, admin).
