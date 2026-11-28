@@ -15,6 +15,7 @@ server {
   listen 443 ssl;
   listen [::]:443 ssl;
   http2 on;
+
   server_name ${OS_PLANNER_LIVEKIT_DOMAIN};
 
   server_tokens off;
@@ -25,6 +26,7 @@ server {
 
   # The media server may not be running (it is a separate docker profile): resolve its name when a request comes, not when nginx starts.
   resolver 127.0.0.11 valid=10s ipv6=off;
+
   set $os_planner_livekit ${OS_PLANNER_LIVEKIT_UPSTREAM};
 
   location / {

@@ -31,10 +31,18 @@ portable:
 
 linux:
   icon: build/icon.png
+  # The package name is scoped (@os-planner/desktop), and electron-builder derives the executable name from it
+  # ("@os-plannerdesktop"), which it refuses as unsafe in file paths: name it explicitly.
+  executableName: os-planner
+  # .deb and .rpm require a maintainer with an email address (shown by `dpkg -s` / `rpm -qi`). Change it to an address you read.
+  maintainer: OS_Planner <no-reply@planner.quimmilho.net>
+  vendor: OS_Planner
   category: Office
   synopsis: An open source planner with notebooks, math, diagrams and charts
   target:
     - { target: AppImage, arch: [x64] }
     - { target: deb, arch: [x64] }
     - { target: rpm, arch: [x64] }
-  artifactName: OS_Planner-${version}-linux-${arch}.${ext}
+  # "x64" is written out: for Linux targets ${arch} expands to x86_64 (AppImage, rpm) or amd64 (deb), and
+  # scripts/publish-desktop.mjs recognises the files by the name linux-x64.<ext>. Only x64 is built.
+  artifactName: OS_Planner-${version}-linux-x64.${ext}
