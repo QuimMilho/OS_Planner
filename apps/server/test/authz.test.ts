@@ -245,6 +245,8 @@ interface World {
   comment: string;
   attachment: string;
   label: string;
+  /** A tab of the board (its label is `label`). */
+  tab: string;
   event: string;
   invite: { id: string; token: string };
   overwrite: string;
@@ -388,6 +390,13 @@ const make = {
       }),
       'label',
     );
+    return id;
+  },
+  /** A tab on a label of its own (a label can have one tab per board). */
+  tab: async () => {
+    const label = await make.label();
+    const id = uuid();
+    await ok(await as(people.owner).post(`/api/boards/${w.board}/tabs`, { id, labelId: label }), 'tab');
     return id;
   },
   task: async () => {
@@ -784,6 +793,7 @@ async function buildWorld(): Promise<World> {
   w.columns = { todo: col('todo'), doing: col('doing'), done: col('done') };
   w.task = await make.task();
   w.label = await make.label();
+  w.tab = await make.tab();
   // people and labels are changed on a task of its own: an assignee counts as one of a task's own people
   w.task2 = await make.task();
   await ok(
@@ -876,6 +886,8 @@ function defaultParam(route: RouteInfo, name: string, prev: string): string {
         return w.columns.doing;
       case 'labels':
         return w.label;
+      case 'board-tabs':
+        return w.tab;
       case 'tasks':
         return w.task;
       case 'comments':
@@ -940,6 +952,9 @@ const fresh = (
 const freshId = (f: () => Promise<string>, extra: Omit<Partial<Call>, 'params'> = {}): Case =>
   fresh(async () => ({ id: await f() }), extra);
 
+/** What the routes that ask for the current password get: a wrong one (changing anything for real would end the persona's other sessions). */
+const WRONG_PASSWORD = { currentPassword: 'wrong password here' };
+
 /** Routes that need more than the defaults. */
 function cases(): Record<string, Case> {
   return {
@@ -990,6 +1005,33 @@ function cases(): Record<string, Case> {
       }),
       alsoOk: [401],
     },
+    // ---- two-step sign-in (phase 22): a challenge nobody holds (401 mfa_invalid), a wrong current password (401 invalid_credentials);
+    // the real flows, and somebody else's passkey, are mfa.test's
+    'POST /api/auth/mfa/verify': {
+      call: () => ({ body: { challenge: 'c'.repeat(43), method: 'totp', code: '123456' } }),
+      alsoOk: [401],
+    },
+    'POST /api/auth/mfa/email': { call: () => ({ body: { challenge: 'c'.repeat(43) } }), alsoOk: [401] },
+    'POST /api/auth/mfa/passkey/options': { call: () => ({ body: { challenge: 'c'.repeat(43) } }), alsoOk: [401] },
+    'POST /api/auth/passkey/login': {
+      call: () => ({ body: { challenge: 'c'.repeat(43), credential: { id: 'nobody' } } }),
+      alsoOk: [401],
+    },
+    'POST /api/me/mfa/totp/setup': { call: () => ({ body: WRONG_PASSWORD }), alsoOk: [401] },
+    'POST /api/me/mfa/totp/confirm': { call: () => ({ body: { ...WRONG_PASSWORD, code: '123456' } }), alsoOk: [401] },
+    'DELETE /api/me/mfa/totp': { call: () => ({ body: WRONG_PASSWORD }), alsoOk: [401] },
+    'POST /api/me/mfa/email': { call: () => ({ body: WRONG_PASSWORD }), alsoOk: [401] },
+    'DELETE /api/me/mfa/email': { call: () => ({ body: WRONG_PASSWORD }), alsoOk: [401] },
+    'POST /api/me/mfa/passkeys/options': { call: () => ({ body: WRONG_PASSWORD }), alsoOk: [401] },
+    'POST /api/me/mfa/passkeys': {
+      call: () => ({ body: { ...WRONG_PASSWORD, challenge: 'c'.repeat(43), name: 'Key', credential: { id: 'x' } } }),
+      alsoOk: [401],
+    },
+    'PATCH /api/me/mfa/passkeys/:id': { own: 'mfa.test (the password is asked first; somebody else\'s passkey is a 404 after it)' },
+    'DELETE /api/me/mfa/passkeys/:id': { own: 'mfa.test (the password is asked first; somebody else\'s passkey is a 404 after it)' },
+    'POST /api/me/mfa/recovery/regenerate': { call: () => ({ body: WRONG_PASSWORD }), alsoOk: [401] },
+    'DELETE /api/me/mfa': { call: () => ({ body: WRONG_PASSWORD }), alsoOk: [401] },
+    'POST /api/admin/users/:id/mfa/reset': freshId(async () => (await make.member()).id),
     'GET /api/directory/:slug': {
       expect: { banned: 404 },
       why: 'a banned person does not see the team in the directory',
@@ -1214,6 +1256,11 @@ function cases(): Record<string, Case> {
     },
     'PATCH /api/labels/:id': { call: () => ({ body: { description: 'Edited' } }) },
     'DELETE /api/labels/:id': freshId(make.label),
+    'POST /api/spaces/:id/labels/group': { call: () => ({ body: { dryRun: true } }) },
+    'POST /api/boards/:id/tabs': { call: async () => ({ body: { id: uuid(), labelId: await make.label() } }) },
+    'PATCH /api/board-tabs/:id': { call: () => ({ body: { position: pos() } }) },
+    'DELETE /api/board-tabs/:id': freshId(make.tab),
+    'PUT /api/boards/:id/tabs/order': { own: 'labels-tabs.test (the order of the whole list)' },
     'POST /api/boards/:id/tasks': {
       call: () => ({
         body: { id: uuid(), columnId: w.columns.todo, position: pos(), title: 'New' },
@@ -1736,6 +1783,10 @@ describe('authorization: routes with a story of their own', () => {
             .send({ token: wrong(), password: 'a long new password' }),
       ],
       ['mail action', () => t.http.post('/api/mail/unsubscribe').send({ token: wrong() })],
+      ['second step', () => t.http.post('/api/auth/mfa/verify').send({ challenge: wrong(), method: 'totp', code: '123456' })],
+      ['second step by email', () => t.http.post('/api/auth/mfa/email').send({ challenge: wrong() })],
+      ['second step by passkey', () => t.http.post('/api/auth/mfa/passkey/options').send({ challenge: wrong() })],
+      ['passkey sign-in', () => t.http.post('/api/auth/passkey/login').send({ challenge: wrong(), credential: { id: 'nobody' } })],
       [
         'release',
         () => t.http.post('/api/admin/releases').set('Authorization', `Bearer ${wrong()}`).send({}),

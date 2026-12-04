@@ -88,6 +88,8 @@ export interface AdminUserDto {
   email: string;
   displayName: string;
   emailVerified: boolean;
+  /** Has a second step set up (an administrator may reset it). */
+  mfa: boolean;
   createdAt: string;
   used: number;
   limit: number;

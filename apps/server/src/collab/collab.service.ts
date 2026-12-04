@@ -18,6 +18,7 @@ import {
 } from '@os-planner/shared';
 import { COLLAB_LIMITS, collabColor, jsonToYDoc, yDocToJSON } from '@os-planner/shared/collab';
 import * as Y from 'yjs';
+import { MfaService } from '../auth/mfa/mfa.service.js';
 import { TokenService } from '../auth/token.service.js';
 import { newId } from '../common/crypto.js';
 import { jsonEquals } from '../common/stable-json.js';
@@ -81,6 +82,7 @@ export class CollabService {
     private readonly quota: QuotaService,
     private readonly bus: EventBus,
     private readonly registry: CollabRegistry,
+    private readonly mfa: MfaService,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -140,6 +142,7 @@ export class CollabService {
             ? await this.tokens.verifyAccess(p.token)
             : null;
         if (!user || !(await this.sessionAlive(user.id, user.sessionId))) return refuse();
+        if (!(await this.mfa.enrollmentOk(user.id))) return refuse(); // MFA_REQUIRED=all
         const access = await this.accessTo(user.id, p.documentName);
         if (!access) return refuse();
 

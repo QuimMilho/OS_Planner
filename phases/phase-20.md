@@ -86,3 +86,18 @@ None.
 
 ## Definition of done
 See [overview §4.3](overview.md#43-definition-of-done-all-phases).
+
+## Result (2026-12-03, in progress)
+
+Built: `data/voice-sound-ids.ts` (ids, groups, stored settings reader, `SoundGate`: switched-off events, volume 0, other people's sounds while deafened, one sound per kind per 250 ms), `data/voice-sounds.ts` (lazy chunk: fetch + decode once, chosen speaker through `AudioContext.setSinkId` or an audio element, at most two sounds at once, `os-planner:sound` event with `detail { id, preview }`), hooks in `VoiceService`, the Sounds block in Settings, `sounds` lazy group in `ngsw-config.json`, a sounds check in `scripts/check-bundle.mjs`.
+
+Decisions and deviations:
+- Mute/unmute are announced only from the mute button (not push to talk, not the microphone going off with deafen, which has its own sound). `deafen`/`undeafen` reuse the mute files at a lower pitch; `other_*`, `self_stream_*` reuse join/leave and stream files at a higher pitch: nine files in all (`join`, `leave`, `stream-start`, `stream-stop`, `mute`, `unmute`, `moderated`, `disconnected`, `reconnected`).
+- `self_leave` is not played when switching channels or being moved (one `self_join` only); a moderator "disconnect" plays `self_leave`, being removed by the server plays `disconnected`.
+- A preview plays even when its group is off (volume 0 disables it) and is announced with `preview: true` (the e2e log shows it as `id*`).
+- Volume is 0–100 % (default 70), the gain is volume × the effect's own level.
+
+Sound files (2026-12-03): nine mono 48 kbit/s mp3 files in `apps/web/public/sounds/` (1.3 to 3.8 kB each), converted from Kenney's **Interface Sounds 1.0** (CC0), taken from the copy at github.com/Calinou/kenney-interface-sounds; `CREDITS.md` lists the source, the licence and which original each file is (`join` = maximize_006, `leave` = minimize_006, `stream-start` = confirmation_001, `stream-stop` = close_002, `mute` = toggle_001, `unmute` = toggle_002, `moderated` = question_001, `disconnected` = error_003, `reconnected` = confirmation_002). They were chosen by name and length, not by ear: judge them in the manual check and swap any file (same name) if one sounds wrong.
+
+Checked: `ng build` + `node scripts/check-bundle.mjs` (initial bundle 237 kB, "sounds: 9 files expected: ok"), `voice-sound-ids.spec.ts` 8/8, `i18n-check`.
+Open: the real-media e2e ("voice sounds" in `voice.e2e.mjs`, acceptance 1-3) did not run: `docker create`/`docker start` of the LiveKit container timed out twice (`docker ps` and the MySQL containers work, so it is the known Docker Desktop hang with that container); the manual checks (acceptance 7).

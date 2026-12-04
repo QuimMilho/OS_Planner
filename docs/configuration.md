@@ -67,6 +67,11 @@ when a value is invalid and lists every problem; in production it also refuses p
 | `LOG_LEVEL` | `log` | one of `error`, `warn`, `log`, `debug`, `verbose` | How much the server logs: error, warn, log (the default: requests, jobs, warnings), debug or verbose. |
 | `LOG_FORMAT` | (unset) | one of `text`, `json` | `json` (one JSON object per line, for a log collector; the default in production) or `text` (for people; the default otherwise). |
 | `LOG_REQUESTS` | `true` | boolean | One line per API request (id, method, path without its query string and secrets, status, time, who). |
+| `MFA_ENCRYPTION_KEY` | (unset) | string | Two-step sign-in with an authenticator app (TOTP): the secrets are stored encrypted with this key (at least 32 characters, not the same as a JWT secret). Without it the authenticator-app option is switched off (email codes and passkeys still work). Generate one with node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))". Keep it: losing it makes every authenticator app unusable. |
+| `MFA_ENCRYPTION_KEY_OLD` | (unset) | string | The previous MFA_ENCRYPTION_KEY while rotating it: stored secrets made with it are still read (and rewritten with the new key on use). |
+| `MFA_REQUIRED` | `off` | one of `off`, `admins`, `all` | Who must sign in with a second step: off (each person decides), admins (instance administrators), or all. |
+| `WEBAUTHN_RP_ID` | (unset) | string | The site name passkeys are bound to: the host of APP_URL or a parent domain of it (changing it makes every passkey unusable). |
+| `WEBAUTHN_ORIGINS` | (unset) | comma-separated origins | The website origins allowed to use passkeys, comma-separated; default APP_URL. Only https (or localhost). |
 | `METRICS_TOKEN` | (unset) | string | Bearer token a metrics scraper (Prometheus) uses for /api/metrics. Unset: only instance administrators' tokens are accepted. At least 32 characters. |
 
 ## Outside the server

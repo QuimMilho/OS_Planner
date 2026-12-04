@@ -6,6 +6,9 @@ import {
   digestMail,
   inviteMail,
   meetingReminderMail,
+  mfaCodeMail,
+  securityNoticeMail,
+  type SecurityEvent,
   ownershipMail,
   requestDecisionMail,
   resetPasswordMail,
@@ -86,6 +89,16 @@ export class MailService {
   /** A reminder of a meeting for somebody who turned on email reminders (phase 13). */
   sendMeetingReminder(to: string, name: string, locale: Locale, title: string, when: string): Promise<boolean> {
     return this.send(to, meetingReminderMail(locale, name, title, when, this.appUrl('/app/calendar')));
+  }
+
+  /** The code of the email second step. */
+  sendMfaCode(to: string, name: string, locale: Locale, code: string, minutes: number): Promise<boolean> {
+    return this.send(to, mfaCodeMail(locale, name, code, minutes));
+  }
+
+  /** Something about the sign-in security of the account changed (a method added or removed, a recovery code used, a lockout). */
+  sendSecurityNotice(to: string, name: string, locale: Locale, event: SecurityEvent): Promise<boolean> {
+    return this.send(to, securityNoticeMail(locale, name, event));
   }
 
   /** Never throws: a broken mail server must not break registration or leak account existence. */

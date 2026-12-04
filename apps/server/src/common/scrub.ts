@@ -18,7 +18,7 @@ const RULES: [RegExp, string][] = [
   ],
   // key=value pairs that carry secrets
   [
-    /\b(password|passwd|secret|token|api[_-]?key|authorization)(["']?\s*[:=]\s*["']?)(?!(?:Bearer|Basic)\b|\[)[^\s"',;&]+/gi,
+    /\b(password|passwd|secret|token|api[_-]?key|authorization|code|challenge|credential)(["']?\s*[:=]\s*["']?)(?!(?:Bearer|Basic)\b|\[)[^\s"',;&]+/gi,
     '$1$2[redacted]',
   ],
 ];

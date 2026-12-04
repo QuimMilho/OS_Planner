@@ -1,7 +1,7 @@
 import { Injectable, signal } from '@angular/core';
 import Dexie, { type Table } from 'dexie';
 import type { JSONContent } from '@tiptap/core';
-import type { BoardDto, CategoryDto, ChannelDto, ColumnDto, DmDto, EventDto, LabelDto, MergeEntity, MessageDto, NotebookDto, PageMetaDto, ProjectDto, RejectedField, SharedNotebookDto, SyncOp, TaskDto, TeamDto, TeamMemberDto } from '@os-planner/shared';
+import type { BoardDto, BoardTabDto, CategoryDto, ChannelDto, ColumnDto, DmDto, EventDto, LabelDto, MergeEntity, MessageDto, NotebookDto, PageMetaDto, ProjectDto, RejectedField, SharedNotebookDto, SyncOp, TaskDto, TeamDto, TeamMemberDto } from '@os-planner/shared';
 
 /** The document of a page, kept apart from its metadata so autosave never re-renders the sidebar. */
 export interface PageContentRow {
@@ -108,6 +108,15 @@ export interface LocalHistoryRow {
   state?: Uint8Array;
 }
 
+/** A picture the person added as a camera background (phase 21). It never leaves this device. */
+export interface VoiceBackgroundRow {
+  id: string;
+  name: string;
+  /** Already downscaled and re-encoded (JPEG or WebP). */
+  blob: Blob;
+  createdAt: number;
+}
+
 export class PlannerDb extends Dexie {
   notebooks!: Table<NotebookDto, string>;
   categories!: Table<CategoryDto, string>;
@@ -134,6 +143,10 @@ export class PlannerDb extends Dexie {
   columns!: Table<ColumnDto, string>;
   tasks!: Table<TaskDto, string>;
   labels!: Table<LabelDto, string>;
+  /** The shared label tabs of boards (phase 19), tombstones included. */
+  boardTabs!: Table<BoardTabDto, string>;
+  /** Camera background pictures added by the person, kept on this device only. */
+  voiceBackgrounds!: Table<VoiceBackgroundRow, string>;
   /** Events of every space the person sees the calendar of, as they see them (cancelled ones too, until sync drops them). */
   events!: Table<EventDto, string>;
 
@@ -203,6 +216,10 @@ export class PlannerDb extends Dexie {
             row.bytes ??= row.state?.byteLength ?? 0;
           });
       });
+    // Phase 19: the shared tabs of a board.
+    this.version(10).stores({ boardTabs: 'id, boardId, spaceId' });
+    // Phase 21: the person's own camera backgrounds.
+    this.version(11).stores({ voiceBackgrounds: 'id, createdAt' });
   }
 }
 

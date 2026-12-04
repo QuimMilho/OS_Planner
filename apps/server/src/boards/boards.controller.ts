@@ -6,6 +6,12 @@ import {
   type BoardDetailDto,
   type BoardDto,
   type BoardPermissionsDto,
+  type BoardTabDto,
+  type CreateBoardTabInput,
+  type GroupLabelsInput,
+  type GroupLabelsResultDto,
+  type OrderBoardTabsInput,
+  type UpdateBoardTabInput,
   type ColumnDto,
   type CreateBoardInput,
   type CreateColumnInput,
@@ -34,6 +40,7 @@ import {
   activityQuerySchema,
   addChecklistItemSchema,
   createBoardSchema,
+  createBoardTabSchema,
   createColumnSchema,
   createCommentSchema,
   createLabelSchema,
@@ -41,10 +48,13 @@ import {
   deleteColumnSchema,
   duplicateBoardSchema,
   editChecklistItemSchema,
+  groupLabelsSchema,
   moveTaskSchema,
+  orderBoardTabsSchema,
   taskAttachmentFieldsSchema,
   taskQuerySchema,
   updateBoardSchema,
+  updateBoardTabSchema,
   updateColumnSchema,
   updateCommentSchema,
   updateLabelSchema,
@@ -54,6 +64,7 @@ import {
 import type { z } from 'zod';
 import { CurrentUser, RequireVerified, type AuthUser } from '../common/auth.decorators.js';
 import type { UploadedTempFile } from '../media/media.service.js';
+import { BoardTabsService } from './board-tabs.service.js';
 import { BoardsService } from './boards.service.js';
 import { LabelsService } from './labels.service.js';
 import { TaskAttachmentsService } from './task-attachments.service.js';
@@ -143,6 +154,45 @@ export class BoardsController {
   }
 }
 
+/** The shared tabs of a board (phase 19): saved label filters. Everyone who sees the board sees them; MANAGE_BOARDS changes them. */
+@Controller()
+export class BoardTabsController {
+  constructor(private readonly tabs: BoardTabsService) {}
+
+  @Authz({ scope: 'board' })
+  @Get('boards/:id/tabs')
+  list(@CurrentUser() u: AuthUser, @Id() boardId: string): Promise<BoardTabDto[]> {
+    return this.tabs.list(u.id, boardId);
+  }
+
+  /** The board comes from the path, never the body. */
+  @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
+  @Post('boards/:id/tabs')
+  create(@CurrentUser() u: AuthUser, @Id() boardId: string, @Body({ schema: createBoardTabSchema }) body: CreateBoardTabInput): Promise<BoardTabDto> {
+    return this.tabs.create(u.id, boardId, body);
+  }
+
+  @HttpCode(200)
+  @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
+  @Put('boards/:id/tabs/order')
+  order(@CurrentUser() u: AuthUser, @Id() boardId: string, @Body({ schema: orderBoardTabsSchema }) body: OrderBoardTabsInput): Promise<BoardTabDto[]> {
+    return this.tabs.order(u.id, boardId, body);
+  }
+
+  @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
+  @Patch('board-tabs/:id')
+  update(@CurrentUser() u: AuthUser, @Id() id: string, @Body({ schema: updateBoardTabSchema }) body: UpdateBoardTabInput): Promise<BoardTabDto> {
+    return this.tabs.update(u.id, id, body);
+  }
+
+  @HttpCode(204)
+  @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
+  @Delete('board-tabs/:id')
+  async remove(@CurrentUser() u: AuthUser, @Id() id: string): Promise<void> {
+    await this.tabs.remove(u.id, id);
+  }
+}
+
 /** Labels of a team, a project or a personal space. */
 @Controller()
 export class LabelsController {
@@ -158,6 +208,14 @@ export class LabelsController {
   @Post('spaces/:id/labels')
   create(@CurrentUser() u: AuthUser, @Id() spaceId: string, @Body({ schema: createLabelSchema }) body: CreateLabelInput): Promise<LabelDto> {
     return this.labels.create(u.id, spaceId, body);
+  }
+
+  /** Turns labels named `parent:value` into sub-labels. `dryRun` only reports what would happen. */
+  @HttpCode(200)
+  @Authz({ scope: 'board', needs: ['MANAGE_LABELS'] })
+  @Post('spaces/:id/labels/group')
+  group(@CurrentUser() u: AuthUser, @Id() spaceId: string, @Body({ schema: groupLabelsSchema }) body: GroupLabelsInput): Promise<GroupLabelsResultDto> {
+    return this.labels.group(u.id, spaceId, body.dryRun);
   }
 
   @Authz({ scope: 'board', needs: ['MANAGE_LABELS'] })

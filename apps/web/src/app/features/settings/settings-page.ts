@@ -21,10 +21,11 @@ import { AppsPanel } from '../site/apps-panel';
 import { OfflineSettings } from '../history/offline-settings';
 import { Features } from '../../data/features';
 import { VoiceSettings } from '../voice/voice-settings';
+import { SecurityCard } from './security-card';
 
 @Component({
   selector: 'app-settings-page',
-  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, TranslocoPipe, AppsPanel, BlockedUsers, NotificationSettings, CalendarSync, OfflineSettings, VoiceSettings],
+  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, TranslocoPipe, AppsPanel, BlockedUsers, NotificationSettings, CalendarSync, OfflineSettings, VoiceSettings, SecurityCard],
   template: `
     <div class="wrap">
       <h1>{{ 'nav.settings' | transloco }}</h1>
@@ -142,6 +143,11 @@ import { VoiceSettings } from '../voice/voice-settings';
       <section class="card" id="offline">
         <h2>{{ 'offline.settings.title' | transloco }}</h2>
         <app-offline-settings />
+      </section>
+
+      <section class="card" id="security">
+        <h2>{{ 'settings.security.title' | transloco }}</h2>
+        <app-security-card />
       </section>
 
       <section class="card">

@@ -17,3 +17,4 @@ data
 deploy
 apps/server/.load-data/
 /backups/
+apps/web/public/mediapipe

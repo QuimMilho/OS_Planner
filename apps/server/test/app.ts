@@ -9,7 +9,7 @@ import type { DigestMail } from '../src/mail/templates.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
 export interface SentMail {
-  kind: 'verify' | 'reset' | 'invite' | 'decision' | 'ownership' | 'digest' | 'share' | 'reminder';
+  kind: 'verify' | 'reset' | 'invite' | 'decision' | 'ownership' | 'digest' | 'share' | 'reminder' | 'mfa_code' | 'security';
   /** A notification mail: what it says and where its links go. */
   digest?: DigestMail;
   to: string;
@@ -59,6 +59,16 @@ export class FakeMail {
   }
   async sendNotificationDigest(to: string, name: string, locale: string, digest: DigestMail) {
     this.sent.push({ kind: 'digest', to, name, locale, token: '', digest });
+    return true;
+  }
+  /** `token` is the code. */
+  async sendMfaCode(to: string, name: string, locale: string, code: string) {
+    this.sent.push({ kind: 'mfa_code', to, name, locale, token: code });
+    return true;
+  }
+  /** `token` is the event (factor_added, locked...). */
+  async sendSecurityNotice(to: string, name: string, locale: string, event: string) {
+    this.sent.push({ kind: 'security', to, name, locale, token: event });
     return true;
   }
   last(kind: SentMail['kind'], to: string): SentMail | undefined {

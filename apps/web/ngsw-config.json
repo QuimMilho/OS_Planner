@@ -25,6 +25,22 @@
       "resources": {
         "files": ["/print/**"]
       }
+    },
+    {
+      "name": "sounds",
+      "installMode": "lazy",
+      "updateMode": "lazy",
+      "resources": {
+        "files": ["/sounds/**"]
+      }
+    },
+    {
+      "name": "mediapipe",
+      "installMode": "lazy",
+      "updateMode": "lazy",
+      "resources": {
+        "files": ["/mediapipe/**"]
+      }
     }
   ]
 }

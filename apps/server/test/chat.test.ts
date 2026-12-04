@@ -273,6 +273,57 @@ describe('channels', () => {
     ).toBeNull();
   });
 
+  it('are reordered with voice channels and categories in the list; a category never goes inside a category and ids of another space are not found', async () => {
+    const team = await newTeam();
+    const text = await newChannel(owner, team.spaceId, { name: 'text' });
+    const catA = await newChannel(owner, team.spaceId, { name: 'Cat A', kind: 'category' });
+    const catB = await newChannel(owner, team.spaceId, { name: 'Cat B', kind: 'category' });
+    // voice is not configured in this test, so the voice channel is written the way the voice module leaves it
+    const voice = await t.prisma.channel.create({
+      data: { id: uuid(), spaceId: team.spaceId, kind: 'voice', name: 'Lounge', position: 'a5' },
+    });
+    const order = (who: Account, items: object[], spaceId = team.spaceId) =>
+      t.http.put(`/api/spaces/${spaceId}/channels/order`).set(who.auth).send({ items });
+    const row = (id: string) => t.prisma.channel.findUniqueOrThrow({ where: { id } });
+
+    // a voice channel moves among the channels and into a category, a category moves among the categories
+    expect((await order(owner, [{ id: voice.id, parentId: null, position: 'a0' }])).status).toBe(204);
+    expect(await row(voice.id)).toMatchObject({ parentId: null, position: 'a0' });
+    expect((await order(owner, [{ id: voice.id, parentId: catA.id, position: 'b0' }])).status).toBe(204);
+    expect(await row(voice.id)).toMatchObject({ parentId: catA.id, position: 'b0' });
+    expect(
+      (
+        await order(owner, [
+          { id: catB.id, parentId: null, position: 'Zz' },
+          { id: text.id, parentId: catB.id, position: 'c0' },
+        ])
+      ).status,
+    ).toBe(204);
+    expect(await row(catB.id)).toMatchObject({ parentId: null, position: 'Zz' });
+    expect(await row(text.id)).toMatchObject({ parentId: catB.id });
+
+    // a category inside a category is refused, and the call changes nothing (one transaction)
+    const refused = await order(owner, [
+      { id: voice.id, parentId: null, position: 'a9' },
+      { id: catB.id, parentId: catA.id, position: 'a1' },
+    ]);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(422);
+    expect(await row(catB.id)).toMatchObject({ parentId: null, position: 'Zz' });
+    expect(await row(voice.id)).toMatchObject({ parentId: catA.id, position: 'b0' });
+    // a channel is not a parent either
+    expect((await order(owner, [{ id: voice.id, parentId: text.id, position: 'a1' }])).status).toBe(422);
+
+    // another space's channel is not found, in either direction
+    const elsewhere = await newTeam([]);
+    const foreign = await newChannel(owner, elsewhere.spaceId, { name: 'abroad' });
+    expect((await order(owner, [{ id: foreign.id, parentId: null, position: 'a1' }])).status).toBe(404);
+    expect((await order(owner, [{ id: text.id, parentId: null, position: 'a1' }], elsewhere.spaceId)).status).toBe(404);
+    expect(await row(foreign.id)).toMatchObject({ position: foreign.position });
+
+    // only people who manage channels may reorder
+    expect((await order(member, [{ id: voice.id, parentId: null, position: 'a1' }])).status).toBe(403);
+  });
+
   it('are renamed, archived (no more messages) and deleted with everything in them; the space gets its bytes back', async () => {
     const team = await newTeam();
     const ch = await newChannel(owner, team.spaceId);

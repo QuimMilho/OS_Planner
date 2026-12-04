@@ -21,7 +21,7 @@ import {
 } from '@os-planner/shared';
 import { voiceMoveSchema } from '@os-planner/shared/chat';
 import { CurrentUser, Public, type AuthUser } from '../common/auth.decorators.js';
-import { ENV, pushEnabled, voiceEnabled, type Env } from '../config/env.js';
+import { ENV, pushEnabled, totpEnabled, voiceEnabled, type Env } from '../config/env.js';
 import { LiveKitService } from './livekit.service.js';
 import { VoiceService } from './voice.service.js';
 import { Authz } from '../common/authz.js';
@@ -38,7 +38,12 @@ export class FeaturesController {
   @Authz({ scope: 'public' })
   @Get()
   features(): FeaturesDto {
-    return { voice: voiceEnabled(this.env), push: pushEnabled(this.env), collab: true };
+    return {
+      voice: voiceEnabled(this.env),
+      push: pushEnabled(this.env),
+      collab: true,
+      mfa: { totp: totpEnabled(this.env), passkey: true, required: this.env.MFA_REQUIRED },
+    };
   }
 }
 

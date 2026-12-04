@@ -24,7 +24,7 @@ export interface DomainEventMap {
     userId: string;
     sessionId?: string;
     exceptSessionId?: string;
-    reason: 'signed_out' | 'password_changed' | 'revoked';
+    reason: 'signed_out' | 'password_changed' | 'revoked' | 'mfa_changed';
   };
   /** The person changed who sees them online. */
   'presence.mode': { userId: string };

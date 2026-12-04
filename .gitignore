@@ -26,6 +26,7 @@ test-results/
 # generated
 apps/server/src/generated/
 apps/web/public/print/
+apps/web/public/mediapipe/
 apps/web/public/config.json
 apps/web/e2e/.artifacts/
 apps/server/.test-data/

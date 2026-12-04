@@ -9,7 +9,8 @@ import { MatMenuModule } from '@angular/material/menu';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { comparePositions, Permission, positionBetween } from '@os-planner/shared/lite';
-import type { BoardDto, ColumnDto, TaskDto } from '@os-planner/shared';
+import type { BoardDto, BoardTabDto, ColumnDto, LabelDto, TaskDto } from '@os-planner/shared';
+import { taskMatchesTab } from '@os-planner/shared/boards';
 import { map } from 'rxjs';
 import { toProblem } from '../../core/auth-store';
 import { Language } from '../../core/i18n';
@@ -19,8 +20,9 @@ import { BoardError, BoardStore } from '../../data/board-store';
 import { Db } from '../../data/db';
 import { Outbox } from '../../data/outbox';
 import { Dialogs } from '../../shared/dialogs';
-import { BoardSettingsDialog, BoardTrashDialog, LabelsDialog } from './board-dialogs';
+import { BoardSettingsDialog, BoardTrashDialog, LabelsDialog, TabPickerDialog } from './board-dialogs';
 import { chipStyle, dueOf, errKey, failKey, formatDue, initials, isFiltering, matches, NO_FILTER, PRIORITIES, PRIORITY_ICON, type BoardFilter } from './board-util';
+import { LabelChip } from './label-chip';
 import { TaskDrawer } from './task-drawer';
 
 /** One list of cards a task can be dropped into: a column, in one swimlane. */
@@ -47,6 +49,7 @@ type SortKey = 'title' | 'status' | 'priority' | 'due' | 'assignee';
 const PRIORITY_RANK: Record<string, number> = { urgent: 4, high: 3, medium: 2, low: 1, none: 0 };
 const COLLAPSED_PREFIX = 'os_planner.board.collapsed.';
 const VIEW_PREFIX = 'os_planner.board.view.';
+const TAB_PREFIX = 'os_planner.board.tab.';
 
 /**
  * A board: its columns of cards (drag them between columns and up and down; a column with a limit refuses a drop when it is full),
@@ -54,7 +57,7 @@ const VIEW_PREFIX = 'os_planner.board.view.';
  */
 @Component({
   selector: 'app-board-page',
-  imports: [FormsModule, RouterLink, MatButtonModule, MatIconModule, MatMenuModule, TranslocoPipe, CdkDropListGroup, CdkDropList, CdkDrag],
+  imports: [FormsModule, RouterLink, MatButtonModule, MatIconModule, MatMenuModule, TranslocoPipe, CdkDropListGroup, CdkDropList, CdkDrag, LabelChip],
   template: `
     @if (board(); as b) {
       <div class="page" (keydown)="onKey($event)" data-board-page [attr.data-board-id]="b.id">
@@ -89,6 +92,43 @@ const VIEW_PREFIX = 'os_planner.board.view.';
           </mat-menu>
         </header>
 
+        @if (tabs().length || canManage()) {
+          <nav class="tabs" [attr.aria-label]="'board.tabs.aria' | transloco" data-tabs>
+            <button type="button" class="tab" [class.on]="!activeTab()" [attr.aria-current]="!activeTab() ? 'true' : null" (click)="selectTab(null)" data-tab="all">{{ 'board.tabs.all' | transloco }}</button>
+            @for (tb of tabs(); track tb.id; let i = $index; let last = $last) {
+              <span class="tabwrap" [class.on]="activeTab()?.id === tb.id">
+                <button type="button" class="tab" [class.on]="activeTab()?.id === tb.id" [attr.aria-current]="activeTab()?.id === tb.id ? 'true' : null" (click)="selectTab(tb.labelId)" [attr.data-tab]="tabName(tb)" [attr.data-tab-id]="tb.id">
+                  @if (tabLabel(tb); as tl) {
+                    <i class="dot" [style.background]="tabColor(tl)" aria-hidden="true"></i>
+                  }{{ tabName(tb) }}
+                </button>
+                @if (canManage()) {
+                  <button type="button" class="tabmenu" [matMenuTriggerFor]="tabMenu" [matMenuTriggerData]="{ tab: tb, index: i, last: last }" [attr.aria-label]="'board.tabs.menu' | transloco" data-tab-menu><mat-icon>arrow_drop_down</mat-icon></button>
+                }
+              </span>
+            }
+            @if (canManage()) {
+              <button type="button" class="tab add" (click)="addTab()" data-action="add-tab"><mat-icon>add</mat-icon>{{ 'board.tabs.add' | transloco }}</button>
+            }
+          </nav>
+          <mat-menu #tabMenu="matMenu">
+            <ng-template matMenuContent let-tab="tab" let-index="index" let-last="last">
+              <button mat-menu-item type="button" [disabled]="index === 0" (click)="moveTab(tab, -1)" data-action="tab-left"><mat-icon>arrow_back</mat-icon>{{ 'board.tabs.moveLeft' | transloco }}</button>
+              <button mat-menu-item type="button" [disabled]="last" (click)="moveTab(tab, 1)" data-action="tab-right"><mat-icon>arrow_forward</mat-icon>{{ 'board.tabs.moveRight' | transloco }}</button>
+              <button mat-menu-item type="button" (click)="removeTab(tab)" data-action="tab-remove"><mat-icon>delete</mat-icon>{{ 'board.tabs.remove' | transloco }}</button>
+            </ng-template>
+          </mat-menu>
+          @if (subTabs().length) {
+            <nav class="tabs sub" [attr.aria-label]="'board.tabs.subAria' | transloco" data-subtabs>
+              <button type="button" class="tab" [class.on]="!activeSub()" [attr.aria-current]="!activeSub() ? 'true' : null" (click)="selectSub(null)" data-sub-tab="all">{{ 'board.tabs.all' | transloco }}</button>
+              @for (c of subTabs(); track c.id) {
+                <button type="button" class="tab" [class.on]="activeSub() === c.id" [attr.aria-current]="activeSub() === c.id ? 'true' : null" (click)="selectSub(c.id)" [attr.data-sub-tab]="c.name">{{ c.name }}</button>
+              }
+              <button type="button" class="tab" [class.on]="activeSub() === 'none'" [attr.aria-current]="activeSub() === 'none' ? 'true' : null" (click)="selectSub('none')" data-sub-tab="none">{{ 'board.tabs.none' | transloco }}</button>
+            </nav>
+          }
+        }
+
         <div class="filters" role="search" data-filters>
           <input type="search" [ngModel]="filter().text" (ngModelChange)="setFilter({ text: $event })" [placeholder]="'board.filterText' | transloco" [attr.aria-label]="'board.filterText' | transloco" data-filter-text />
           <select [ngModel]="filter().assignee" (ngModelChange)="setFilter({ assignee: $event })" [attr.aria-label]="'task.assignees' | transloco" data-filter-assignee>
@@ -101,7 +141,7 @@ const VIEW_PREFIX = 'os_planner.board.view.';
           <select [ngModel]="filter().labelId" (ngModelChange)="setFilter({ labelId: $event })" [attr.aria-label]="'task.labels' | transloco" data-filter-label>
             <option value="">{{ 'board.anyLabel' | transloco }}</option>
             @for (l of boardLabels(); track l.id) {
-              <option [value]="l.id">{{ l.name }}</option>
+              <option [value]="l.id">{{ store.labelName(l) }}</option>
             }
           </select>
           <select [ngModel]="filter().priority" (ngModelChange)="setFilter({ priority: $event })" [attr.aria-label]="'task.priorityLabel' | transloco" data-filter-priority>
@@ -181,7 +221,7 @@ const VIEW_PREFIX = 'os_planner.board.view.';
                             @if (t.labelIds.length) {
                               <div class="labs">
                                 @for (l of labelsOf(t); track l.id) {
-                                  <span class="lab" [style]="chip(l.color)" [attr.title]="l.name">{{ l.name }}</span>
+                                  <app-label-chip [label]="l" [parent]="parentOf(l)" />
                                 }
                               </div>
                             }
@@ -240,8 +280,18 @@ const VIEW_PREFIX = 'os_planner.board.view.';
                   <option value="assignee">{{ 'task.assignees' | transloco }}</option>
                   <option value="due">{{ 'task.due' | transloco }}</option>
                   <option value="priority">{{ 'task.priorityLabel' | transloco }}</option>
+                  @if (families().length) {
+                    <option value="family">{{ 'board.groupFamily' | transloco }}</option>
+                  }
                 </select>
               </label>
+              @if (group() === 'family' && families().length) {
+                <select [ngModel]="familyId()" (ngModelChange)="family.set($event)" [attr.aria-label]="'board.family' | transloco" data-family>
+                  @for (fam of families(); track fam.id) {
+                    <option [value]="fam.id">{{ fam.name }}</option>
+                  }
+                </select>
+              }
               @if (canCreate()) {
                 <input class="quick" type="text" [placeholder]="'task.quickAdd' | transloco" maxlength="200" (keydown.enter)="quickAddFirst($any($event.target))" data-quick-add />
               }
@@ -290,7 +340,7 @@ const VIEW_PREFIX = 'os_planner.board.view.';
                       <td>{{ names(t) }}</td>
                       <td>
                         @for (l of labelsOf(t); track l.id) {
-                          <span class="lab" [style]="chip(l.color)">{{ l.name }}</span>
+                          <app-label-chip [label]="l" [parent]="parentOf(l)" />
                         }
                       </td>
                     </tr>
@@ -323,6 +373,18 @@ const VIEW_PREFIX = 'os_planner.board.view.';
     .seg button { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--text-dim); padding: 6px 10px; cursor: pointer; font: inherit; font-size: 13px; }
     .seg button.on { background: var(--surface-3); color: var(--text); }
     .seg mat-icon { font-size: 18px; width: 18px; height: 18px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; margin: 8px 0 0; border-bottom: 1px solid var(--border); }
+    .tabs.sub { margin-top: 4px; border-bottom: 0; }
+    .tab { display: inline-flex; align-items: center; gap: 6px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-dim); padding: 6px 10px; cursor: pointer; font: inherit; font-size: 13px; }
+    .tab.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+    .tab.add mat-icon { font-size: 16px; width: 16px; height: 16px; }
+    .tabs.sub .tab { padding: 3px 10px; border: 1px solid var(--border); border-radius: 12px; margin-right: 4px; }
+    .tabs.sub .tab.on { background: var(--surface-3); border-color: var(--accent); }
+    .tabwrap { display: inline-flex; align-items: center; }
+    .tabwrap .tab { padding-right: 2px; }
+    .tabmenu { border: 0; background: none; color: var(--text-dim); cursor: pointer; padding: 0; display: grid; place-items: center; border-bottom: 2px solid transparent; height: 100%; }
+    .tabwrap.on .tabmenu { border-bottom-color: var(--accent); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
     .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
     .filters input[type='search'], .filters select, .quick, .cell { font: inherit; font-size: 13px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; }
     .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--text-dim); }
@@ -411,6 +473,24 @@ export class BoardPage {
   protected readonly columns = computed(() => this.store.columnsOf(this.boardId()));
   protected readonly members = computed(() => (this.board() ? this.store.membersOf(this.board()!) : []));
   protected readonly boardLabels = computed(() => (this.board() ? this.store.labelsFor(this.board()!.spaceId) : []));
+  private readonly labelIndex = computed(() => new Map(this.boardLabels().map((l) => [l.id, l])));
+
+  // ---- the shared tabs (phase 19): a saved label filter, the same for everyone who sees the board
+  protected readonly tabs = computed(() => this.store.tabsOf(this.boardId()));
+  private readonly tabParam = toSignal(this.route.queryParamMap.pipe(map((p) => p.get('tab'))), { initialValue: null });
+  private readonly subParam = toSignal(this.route.queryParamMap.pipe(map((p) => p.get('sub'))), { initialValue: null });
+  /** The open tab: the address names a label, and only a label that has a tab on this board counts. */
+  protected readonly activeTab = computed(() => this.tabs().find((t) => t.labelId === this.tabParam()) ?? null);
+  /** The sub-tabs of a tab on a parent label: its sub-labels (a tab on a sub-label has none). */
+  protected readonly subTabs = computed<LabelDto[]>(() => {
+    const tab = this.activeTab();
+    const label = tab ? this.labelIndex().get(tab.labelId) : undefined;
+    return label && !label.parentId ? this.boardLabels().filter((l) => l.parentId === label.id) : [];
+  });
+  protected readonly activeSub = computed<string | null>(() => {
+    const sub = this.subParam();
+    return sub === 'none' ? 'none' : (this.subTabs().find((c) => c.id === sub)?.id ?? null);
+  });
   protected readonly canCreate = computed(() => !!this.board() && !this.board()!.archivedAt && this.store.can(this.boardId(), Permission.CREATE_TASKS));
   protected readonly canEdit = computed(() => !!this.board() && !this.board()!.archivedAt && this.store.can(this.boardId(), Permission.EDIT_TASKS));
   protected readonly canManage = computed(() => this.store.can(this.boardId(), Permission.MANAGE_BOARDS));
@@ -421,7 +501,11 @@ export class BoardPage {
   protected readonly filter = signal<BoardFilter>({ ...NO_FILTER });
   protected readonly filtering = computed(() => isFiltering(this.filter()));
   protected readonly lanes = signal(false);
-  protected readonly group = signal<'none' | 'status' | 'assignee' | 'due' | 'priority'>('none');
+  protected readonly group = signal<'none' | 'status' | 'assignee' | 'due' | 'priority' | 'family'>('none');
+  /** Label families (a label with sub-labels) the list can be grouped by. */
+  protected readonly families = computed(() => this.boardLabels().filter((l) => !l.parentId && this.boardLabels().some((c) => c.parentId === l.id)));
+  protected readonly family = signal('');
+  protected readonly familyId = computed(() => (this.families().some((f) => f.id === this.family()) ? this.family() : (this.families()[0]?.id ?? '')));
   protected readonly sort = signal<{ key: SortKey; dir: 1 | -1 }>({ key: 'status', dir: 1 });
   protected readonly collapsed = signal<ReadonlySet<string>>(new Set());
   protected readonly saved = signal<SavedFilter[]>([]);
@@ -448,12 +532,22 @@ export class BoardPage {
     const now = Date.now();
     const f = this.filter();
     const cols = this.columns();
-    const visible = (c: ColumnDto) => (this.byColumn().get(c.id) ?? []).filter((t) => matches(t, f, now));
+    const inTab = this.tabFilter();
+    const visible = (c: ColumnDto) => (this.byColumn().get(c.id) ?? []).filter((t) => matches(t, f, now) && inTab(t));
     if (!this.lanes()) return [{ key: 'all', label: '', cells: cols.map((column) => ({ column, lane: 'all', items: visible(column) })) }];
     const people = this.members().filter((m) => this.store.tasks().some((t) => t.boardId === this.boardId() && !t.deletedAt && t.assigneeIds.includes(m.userId)));
     const lanes: Lane[] = people.map((m) => ({ key: m.userId, label: m.displayName, cells: cols.map((column) => ({ column, lane: m.userId, items: visible(column).filter((t) => t.assigneeIds.includes(m.userId)) })) }));
     lanes.push({ key: 'none', label: this.lang.t('board.unassigned'), cells: cols.map((column) => ({ column, lane: 'none', items: visible(column).filter((t) => !t.assigneeIds.length) })) });
     return lanes;
+  });
+
+  /** Whether a task shows under the open tab and sub-tab (AND with the filter bar). */
+  private readonly tabFilter = computed<(t: TaskDto) => boolean>(() => {
+    const tab = this.activeTab();
+    if (!tab) return () => true;
+    const labels = this.boardLabels();
+    const sub = this.activeSub();
+    return (t) => taskMatchesTab(t.labelIds, tab.labelId, labels, sub);
   });
 
   protected readonly rows = computed(() => {
@@ -468,9 +562,10 @@ export class BoardPage {
       if (key === 'due') return t.dueAt ? Date.parse(t.dueAt) : Number.POSITIVE_INFINITY;
       return this.names(t).toLowerCase();
     };
+    const inTab = this.tabFilter();
     return this.store
       .tasks()
-      .filter((t) => t.boardId === this.boardId() && !t.deletedAt && !t.parentTaskId && matches(t, f, now))
+      .filter((t) => t.boardId === this.boardId() && !t.deletedAt && !t.parentTaskId && matches(t, f, now) && inTab(t))
       .sort((a, b) => {
         const x = rank(a);
         const y = rank(b);
@@ -482,6 +577,7 @@ export class BoardPage {
     const g = this.group();
     const rows = this.rows();
     if (g === 'none') return [{ key: 'all', label: '', rows }];
+    if (g === 'family') return this.familyGroups(rows);
     const cols = new Map(this.columns().map((c) => [c.id, c.name]));
     const label = (t: TaskDto): string[] => {
       if (g === 'status') return [cols.get(t.columnId) ?? '?'];
@@ -512,6 +608,11 @@ export class BoardPage {
       // once the server says there is no such board, or it went away
       const b = this.store.boardById().get(this.boardId());
       if (b?.deletedAt) untracked(() => this.missing.set(true));
+    });
+    // The last tab of this device, once the board's tabs are known.
+    effect(() => {
+      this.tabs();
+      untracked(() => this.restoreTab());
     });
     // The task panel follows `?task=`.
     effect(() => {
@@ -568,6 +669,28 @@ export class BoardPage {
   protected labelsOf(t: TaskDto) {
     return this.boardLabels().filter((l) => t.labelIds.includes(l.id));
   }
+  protected parentOf(l: LabelDto): LabelDto | null {
+    return l.parentId ? (this.labelIndex().get(l.parentId) ?? null) : null;
+  }
+  protected tabLabel(tab: BoardTabDto): LabelDto | undefined {
+    return this.store.labelById().get(tab.labelId);
+  }
+  protected tabName(tab: BoardTabDto): string {
+    const l = this.tabLabel(tab);
+    return l ? this.store.labelName(l) : '…';
+  }
+  protected tabColor(l: LabelDto): string {
+    return (l.parentId ? this.store.labelById().get(l.parentId)?.color : null) ?? l.color;
+  }
+  /** The list grouped by one label family: each sub-label, the parent label itself, and the tasks with none of them. */
+  private familyGroups(rows: TaskDto[]): { key: string; label: string; rows: TaskDto[] }[] {
+    const fam = this.families().find((f) => f.id === this.familyId());
+    if (!fam) return [{ key: 'all', label: '', rows }];
+    const kids = this.boardLabels().filter((l) => l.parentId === fam.id);
+    const groups = [...kids, fam].map((l) => ({ key: l.id, label: this.store.labelName(l), rows: rows.filter((t) => t.labelIds.includes(l.id)) }));
+    const none = rows.filter((t) => ![fam, ...kids].some((l) => t.labelIds.includes(l.id)));
+    return [...groups.filter((g) => g.rows.length), { key: 'none', label: this.lang.t('board.familyNone'), rows: none }].filter((g, i, all) => g.rows.length || all.length === 1);
+  }
   protected doneOf(t: TaskDto): number {
     return t.checklist.filter((c) => c.done).length;
   }
@@ -604,6 +727,69 @@ export class BoardPage {
   }
 
   // ------------------------------------------------------------------ view, filter, collapse
+
+  /** Opens a tab (or All) by putting it in the address; the last one is remembered on this device like the view. */
+  protected selectTab(labelId: string | null): void {
+    this.go(labelId, null);
+  }
+  protected selectSub(sub: string | null): void {
+    this.go(this.activeTab()?.labelId ?? null, sub);
+  }
+  private go(tab: string | null, sub: string | null, replace = false): void {
+    try {
+      if (tab) localStorage.setItem(TAB_PREFIX + this.boardId(), JSON.stringify({ tab, sub }));
+      else localStorage.removeItem(TAB_PREFIX + this.boardId());
+    } catch {
+      /* ignore */
+    }
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { tab, sub }, queryParamsHandling: 'merge', replaceUrl: replace });
+  }
+
+  /** A board opened without `?tab=` goes back to the tab this device had open, once the tabs are known. */
+  private restoredTab = '';
+  private restoreTab(): void {
+    const id = this.boardId();
+    if (!id || this.restoredTab === id || !this.tabs().length) return;
+    this.restoredTab = id;
+    if (this.tabParam()) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(TAB_PREFIX + id) ?? 'null') as { tab?: string; sub?: string | null } | null;
+      if (saved?.tab && this.tabs().some((t) => t.labelId === saved.tab)) this.go(saved.tab, saved.sub ?? null, true);
+    } catch {
+      /* unreadable: stay on All */
+    }
+  }
+
+  protected async addTab(): Promise<void> {
+    const labelId = await new Promise<string | undefined>((resolve) => this.dialog.open<TabPickerDialog, { boardId: string }, string>(TabPickerDialog, { data: { boardId: this.boardId() }, width: 'min(480px, 96vw)' }).afterClosed().subscribe(resolve));
+    if (!labelId) return;
+    try {
+      await this.store.addTab(this.boardId(), labelId);
+      this.selectTab(labelId);
+    } catch (e) {
+      this.notify.error(errKey(toProblem(e).code));
+    }
+  }
+  protected async moveTab(tab: BoardTabDto, by: -1 | 1): Promise<void> {
+    const ids = this.tabs().map((t) => t.id);
+    const at = ids.indexOf(tab.id);
+    const to = at + by;
+    if (at < 0 || to < 0 || to >= ids.length) return;
+    [ids[at], ids[to]] = [ids[to]!, ids[at]!];
+    try {
+      await this.store.orderTabs(this.boardId(), ids);
+    } catch (e) {
+      this.notify.error(errKey(toProblem(e).code));
+    }
+  }
+  protected async removeTab(tab: BoardTabDto): Promise<void> {
+    try {
+      await this.store.removeTab(tab.id);
+      if (this.activeTab()?.id === tab.id) this.selectTab(null);
+    } catch (e) {
+      this.notify.error(errKey(toProblem(e).code));
+    }
+  }
 
   private restoreView(boardId: string): void {
     try {

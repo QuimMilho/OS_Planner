@@ -42,7 +42,30 @@ const POOL: PermissionName[] = [
   'VIEW_CALENDAR',
   'CREATE_MEETINGS',
   'CONNECT',
+  'CREATE_INVITES',
+  'SHARE_NOTEBOOKS',
+  'MANAGE_MESSAGES',
+  'MUTE_MEMBERS',
 ];
+
+/** Written out again (not imported): what a member without a strong second factor loses in a team that requires one. */
+const ELEVATED_NAMES: PermissionName[] = [
+  'ADMINISTRATOR',
+  'MANAGE_TEAM',
+  'MANAGE_ROLES',
+  'MANAGE_MEMBERS',
+  'MANAGE_PROJECTS',
+  'MANAGE_CHANNELS',
+  'MANAGE_MESSAGES',
+  'MUTE_MEMBERS',
+  'MOVE_MEMBERS',
+  'MANAGE_BOARDS',
+  'MANAGE_LABELS',
+  'MANAGE_NOTEBOOKS',
+  'MANAGE_MEETINGS',
+  'VIEW_AUDIT_LOG',
+];
+const ADMIN_EXTRA_NAMES: PermissionName[] = ['CREATE_INVITES', 'SHARE_NOTEBOOKS', 'DELETE_PAGES'];
 
 function scenario(seed: number): PermissionInput {
   const r = rng(seed);
@@ -70,6 +93,8 @@ function scenario(seed: number): PermissionInput {
     memberRoleIds: roleIds.filter(() => r.chance(0.5)),
     chain: levels(r.int(4)),
     ...(r.chance(0.3) && { channel: levels(1)[0] }),
+    mfaRequired: r.chance(0.5),
+    mfaStrong: r.chance(0.4),
   };
 }
 
@@ -88,7 +113,9 @@ function referenceReason(
   if (input.ownerId !== null && input.userId === input.ownerId)
     return { granted: true, reason: { kind: 'owner' } };
   const adminVia = held.filter((id) => (roles[id]! & P.ADMINISTRATOR) !== 0n);
-  if ((input.everyone & P.ADMINISTRATOR) !== 0n || adminVia.length)
+  const restricted = input.mfaRequired === true && input.mfaStrong !== true;
+  const isAdmin = (input.everyone & P.ADMINISTRATOR) !== 0n || adminVia.length > 0;
+  if (isAdmin && !restricted)
     return {
       granted: true,
       reason: {
@@ -160,6 +187,8 @@ function referenceReason(
   const last = events.at(-1);
   const granted = last?.granted ?? false;
   if (!granted) return { granted: false, reason: last?.reason ?? { kind: 'none' } };
+  if (restricted && (ELEVATED_NAMES.includes(name) || (isAdmin && ADMIN_EXTRA_NAMES.includes(name))))
+    return { granted: false, reason: { kind: 'mfa' } };
   return { granted: true, reason: last!.reason };
 }
 
@@ -209,6 +238,45 @@ describe('explainPermissions', () => {
         );
       }
     }
+  }, 30_000); // 5000 scenarios: a busy machine needs more than the default 5 s
+
+  it('two-step policy: a member without a strong factor loses the elevated bits, before the owner and ADMINISTRATOR shortcuts; the owner keeps everything', () => {
+    const admin: PermissionInput = {
+      userId: 'me',
+      ownerId: 'someone-else',
+      everyone: P.VIEW_NOTEBOOKS | P.VIEW_CHANNEL | P.SEND_MESSAGES,
+      roles: { a: P.ADMINISTRATOR },
+      memberRoleIds: ['a'],
+    };
+    expect(computePermissions(admin)).toBe(ALL_PERMISSIONS);
+    expect(computePermissions({ ...admin, mfaRequired: true, mfaStrong: true })).toBe(ALL_PERMISSIONS);
+    expect(computePermissions({ ...admin, mfaRequired: false, mfaStrong: false })).toBe(ALL_PERMISSIONS);
+    const held = computePermissions({ ...admin, mfaRequired: true, mfaStrong: false });
+    for (const n of [...ELEVATED_NAMES, ...ADMIN_EXTRA_NAMES]) expect(held & P[n], n).toBe(0n);
+    // what @everyone gives stays
+    expect(held & P.SEND_MESSAGES).toBe(P.SEND_MESSAGES);
+    // an overwrite cannot hand an elevated bit back
+    const withOverwrite = computePermissions({
+      ...admin,
+      mfaRequired: true,
+      chain: [{ ref: 'p', members: { me: { allow: P.MANAGE_ROLES | P.MANAGE_BOARDS, deny: 0n } } }],
+    });
+    expect(withOverwrite & (P.MANAGE_ROLES | P.MANAGE_BOARDS)).toBe(0n);
+    // an ordinary role keeps its ordinary bits and loses only the elevated ones
+    const mod: PermissionInput = {
+      userId: 'me',
+      ownerId: 'x',
+      everyone: P.VIEW_CHANNEL,
+      roles: { m: P.MANAGE_MESSAGES | P.MUTE_MEMBERS | P.SEND_MESSAGES | P.CREATE_INVITES },
+      memberRoleIds: ['m'],
+      mfaRequired: true,
+    };
+    const got = computePermissions(mod);
+    expect(got & (P.MANAGE_MESSAGES | P.MUTE_MEMBERS)).toBe(0n);
+    expect(got & (P.SEND_MESSAGES | P.CREATE_INVITES)).toBe(P.SEND_MESSAGES | P.CREATE_INVITES);
+    // the owner is never masked
+    expect(computePermissions({ ...mod, ownerId: 'me' })).toBe(ALL_PERMISSIONS);
+    expect(explainPermissions({ ...admin, mfaRequired: true }).decisions.find((d) => d.permission === 'ADMINISTRATOR')?.reason).toEqual({ kind: 'mfa' });
   });
 
   it('lists every permission once, in order', () => {

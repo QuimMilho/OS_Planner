@@ -17,5 +17,11 @@ export function applyTestEnv(): void {
   process.env.NODE_ENV = 'test';
   process.env.THROTTLE_DISABLED = 'true';
   process.env.COLLAB_MIGRATE_ON_START = 'false';
+  // two-step sign-in: a key of the tests' own (never the real one), off unless a test turns it on, the default address of the app
+  process.env.MFA_ENCRYPTION_KEY = 'test-only-mfa-encryption-key-0123456789abcdef';
+  process.env.MFA_REQUIRED = 'off';
+  delete process.env.MFA_ENCRYPTION_KEY_OLD;
+  delete process.env.WEBAUTHN_RP_ID;
+  delete process.env.WEBAUTHN_ORIGINS;
   process.env.DATA_DIR = resolve(import.meta.dirname, '../.test-data');
 }

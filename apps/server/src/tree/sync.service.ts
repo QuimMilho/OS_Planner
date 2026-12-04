@@ -19,7 +19,7 @@ import { QuotaExceeded } from '../quota/quota.errors.js';
 import { PermissionService } from '../spaces/permission.service.js';
 import { SharesService } from '../sharing/shares.service.js';
 import { SpacesService } from '../spaces/spaces.service.js';
-import { TASK_INCLUDE, toBoardDto, toColumnDto, toLabelDto, toTaskDto } from '../boards/board-views.js';
+import { TASK_INCLUDE, toBoardDto, toBoardTabDto, toColumnDto, toLabelDto, toTaskDto } from '../boards/board-views.js';
 import { TasksService } from '../boards/tasks.service.js';
 import { canSee, EVENT_INCLUDE, namesNeeded, namesOf, toEventDto, type EventRow } from '../calendar/event-views.js';
 import { EventsService } from '../calendar/events.service.js';
@@ -132,7 +132,7 @@ export class SyncService {
       const hiddenNotebooks = hiddenIds.length ? { hiddenNotebooks: hiddenIds } : {};
       const hiddenBoardsOut = hiddenBoardIds.length ? { hiddenBoards: hiddenBoardIds } : {};
       if (after >= head) {
-        return { cursor: Number(head), hasMore: false, notebooks: [], categories: [], pages: [], ...(boardsToo ? { boards: [], columns: [], tasks: [], labels: [] } : {}), ...emptyEvents, ...hiddenNotebooks, ...hiddenBoardsOut };
+        return { cursor: Number(head), hasMore: false, notebooks: [], categories: [], pages: [], ...(boardsToo ? { boards: [], columns: [], tasks: [], labels: [], tabs: [] } : {}), ...emptyEvents, ...hiddenNotebooks, ...hiddenBoardsOut };
       }
 
       const fetch = (upTo: bigint, take?: number) => {
@@ -154,13 +154,14 @@ export class SyncService {
           boardsToo ? tx.label.findMany({ where, orderBy, take }) : none,
           boardsToo ? tx.taskMove.findMany({ where, orderBy, take }) : none,
           calendar ? tx.event.findMany({ where, orderBy, take, include: EVENT_INCLUDE }) : none,
+          boardsToo ? tx.boardTab.findMany({ where: boardRows, orderBy, take }) : none,
         ] as const);
       };
 
       const limit = SYNC_PAGE.limit;
       let upTo = head;
-      let [nb, cat, pg, mv, bd, col, tk, lb, tm, ev] = await fetch(upTo, limit + 1);
-      const overflow = ([nb, cat, pg, mv, bd, col, tk, lb, tm, ev] as { seq: bigint }[][]).filter((rows) => rows.length > limit).map((rows) => rows[limit]!.seq);
+      let [nb, cat, pg, mv, bd, col, tk, lb, tm, ev, tb] = await fetch(upTo, limit + 1);
+      const overflow = ([nb, cat, pg, mv, bd, col, tk, lb, tm, ev, tb] as { seq: bigint }[][]).filter((rows) => rows.length > limit).map((rows) => rows[limit]!.seq);
 
       if (overflow.length) {
         const firstOverflow = overflow.reduce((a, b) => (a < b ? a : b));
@@ -168,7 +169,7 @@ export class SyncService {
         upTo = firstOverflow - 1n;
         // ...unless that leaves nothing, i.e. one seq group alone exceeds the limit: take it whole.
         if (upTo <= after) upTo = firstOverflow;
-        [nb, cat, pg, mv, bd, col, tk, lb, tm, ev] = await fetch(upTo);
+        [nb, cat, pg, mv, bd, col, tk, lb, tm, ev, tb] = await fetch(upTo);
       }
 
       // Events: the ones the person may see, as they see them; the ones that changed and are not theirs (any more) are listed to be dropped.
@@ -187,7 +188,7 @@ export class SyncService {
         notebooks: nb.map(toNotebookDto),
         categories: cat.map(toCategoryDto),
         pages: pg.map(toPageMetaDto),
-        ...(boardsToo ? { boards: bd.map(toBoardDto), columns: col.map(toColumnDto), tasks: tk.map(toTaskDto), labels: lb.map(toLabelDto) } : {}),
+        ...(boardsToo ? { boards: bd.map(toBoardDto), columns: col.map(toColumnDto), tasks: tk.map(toTaskDto), labels: lb.map(toLabelDto), tabs: tb.map(toBoardTabDto) } : {}),
         ...eventsOut,
         ...hiddenNotebooks,
         ...hiddenBoardsOut,

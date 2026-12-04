@@ -2,6 +2,7 @@ export * from './common';
 export * from './mime';
 export * from './position';
 export * from './auth';
+export * from './mfa';
 export * from './entities';
 export * from './merge';
 export * from './sync';

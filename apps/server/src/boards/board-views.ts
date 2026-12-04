@@ -1,6 +1,6 @@
-import { comparePositions, type BoardDto, type ColumnDto, type ColumnKind, type LabelDto, type TaskDocDto, type TaskDto, type TaskPriority } from '@os-planner/shared';
+import { comparePositions, type BoardDto, type BoardTabDto, type ColumnDto, type ColumnKind, type LabelDto, type TaskDocDto, type TaskDto, type TaskPriority } from '@os-planner/shared';
 import { fieldSeqDto } from '../common/merge-scope.js';
-import type { Board, BoardColumn, ChecklistItem, Label, Task } from '../generated/prisma/client.js';
+import type { Board, BoardColumn, BoardTab, ChecklistItem, Label, Task } from '../generated/prisma/client.js';
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
@@ -40,8 +40,19 @@ export const toLabelDto = (l: Label): LabelDto => ({
   color: l.color,
   description: l.description,
   inheritable: l.inheritable,
+  parentId: l.parentId,
   seq: Number(l.seq),
   deletedAt: iso(l.deletedAt),
+});
+
+export const toBoardTabDto = (t: BoardTab): BoardTabDto => ({
+  id: t.id,
+  boardId: t.boardId,
+  spaceId: t.spaceId,
+  labelId: t.labelId,
+  position: t.position,
+  seq: Number(t.seq),
+  deletedAt: iso(t.deletedAt),
 });
 
 /** What a task is loaded with: the people, labels and checklist that travel inside it. */

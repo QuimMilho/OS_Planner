@@ -5,3 +5,4 @@ export * from './dto/boards';
 export * from './boards/description';
 export * from './boards/due';
 export * from './boards/color';
+export * from './boards/families';

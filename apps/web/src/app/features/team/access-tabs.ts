@@ -15,6 +15,7 @@ export const accessErrorKey = (e: unknown): string => {
   if (code === 'quota_exceeded') return 'invite.err.quota_exceeded';
   if (code === 'role_at_or_above') return 'roles.err.role_at_or_above';
   if (code === 'banned') return 'join.err.banned';
+  if (code === 'mfa_owner_required') return 'errors.mfa_owner_required';
   return code === 'offline' ? 'errors.offline' : 'errors.generic';
 };
 
@@ -223,6 +224,14 @@ export class BansTab {
         </span>
       </label>
 
+      <label class="check">
+        <input type="checkbox" name="mfaRequired" [(ngModel)]="mfaRequired" [disabled]="!isOwner" data-field="mfa-required" />
+        <span>
+          {{ 'team.mfa.require' | transloco }}
+          <span class="muted small">{{ (isOwner ? 'team.mfa.requireHint' : 'team.mfa.ownerOnly') | transloco }}</span>
+        </span>
+      </label>
+
       <div>
         <button mat-flat-button type="submit" [disabled]="busy()" data-action="save-discover">
           {{ 'common.save' | transloco }}
@@ -288,6 +297,8 @@ export class DiscoverTab {
   protected isPublic = false;
   protected allowDMs = true;
   protected allowLinks = false;
+  protected mfaRequired = false;
+  protected isOwner = false;
   protected policy: JoinPolicy = 'request';
   protected blurb = '';
   protected tags = '';
@@ -304,6 +315,8 @@ export class DiscoverTab {
         this.isPublic = team.isPublic;
         this.allowDMs = team.allowMemberDMs ?? true;
         this.allowLinks = team.allowPublicLinks ?? false;
+        this.mfaRequired = team.mfaRequired ?? false;
+        this.isOwner = team.isOwner;
         this.policy = team.joinPolicy;
         this.blurb = team.listingBlurb ?? '';
         this.tags = (team.listingTags ?? []).join(', ');
@@ -318,6 +331,7 @@ export class DiscoverTab {
         isPublic: this.isPublic,
         allowMemberDMs: this.allowDMs,
         allowPublicLinks: this.allowLinks,
+        ...(this.isOwner ? { mfaRequired: this.mfaRequired } : {}),
         joinPolicy: this.policy,
         listingBlurb: this.blurb.trim(),
         listingTags: this.tags

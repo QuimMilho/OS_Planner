@@ -70,6 +70,13 @@ log in the same transaction; **Limits** — rate limit (per address, per minute)
 
 ## Accepted (not changed), with the reason
 
+- **Two-step sign-in** (phase 22). Authenticator secrets are AES-256-GCM sealed (key id stored, rotation through `MFA_ENCRYPTION_KEY_OLD`); email and recovery codes are SHA-256 hashes;
+  the 401 `mfa_required` follows a correct password only; challenges, tries (5 each), a per-account lockout (10 → 15 minutes, mailed) and the existing 10/min throttle bound guessing;
+  a wrong, expired or used challenge is the same answer. Passkeys need user verification and a rising counter. The passwordless challenge is a signed 5-minute JWT (no rows for anonymous requests).
+  An email code is *weak* by design and satisfies neither `MFA_REQUIRED=admins` nor a team's requirement. A password reset by email does not clear factors (it does end every session).
+  The signed passkey challenge works once (its hash is recorded before the answer is checked). Accepted: one person with the
+  account's password *and* its mailbox can still turn the email step off (a password is needed for every change, and every other session ends).
+
 - **Rate limits are per instance** (the throttler keeps its counters in memory). With several instances behind a load balancer each counts on its own,
   so the effective limit is the limit times the instances. Acceptable for the sizes this release targets; a Redis-backed throttler storage is the fix.
   `RATE_LIMIT_FACTOR` scales every limit.
@@ -79,6 +86,10 @@ log in the same transaction; **Limits** — rate limit (per address, per minute)
 - **`/api/health` is public** and reports which part is degraded (no versions, addresses or counts).
 - **Instance administrators see account emails** (Administration → accounts): that is their job.
 - **Account deletion** does not exist in 1.0 (decided here, see `phase-17.md`); content a person wrote stays with their account.
+
+- **`'wasm-unsafe-eval'` in `script-src`** (phase 21, camera backgrounds). It lets the browser compile WebAssembly (MediaPipe's segmentation runtime, served from the same origin as
+  `/mediapipe/*.wasm`, `application/wasm`); it does **not** allow `eval()`, `new Function` or inline scripts, and `'unsafe-eval'` is still absent (`test/web.test.ts` asserts both).
+  The model and runtime are static files of the site, never fetched from a CDN. Own background pictures are only decoded in the browser and drawn on a canvas (never inserted as HTML; only `image/*`, not SVG; size checked before reading) and never leave the device.
 
 ## Sign-off
 

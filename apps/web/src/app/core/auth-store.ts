@@ -1,7 +1,8 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom, Subject } from 'rxjs';
-import type { AuthResponse, Locale, PresenceMode, RegisterInput, Theme, UserDto } from '@os-planner/shared';
+import type { AuthResponse, Locale, MfaMethod, PresenceMode, RegisterInput, Theme, UserDto } from '@os-planner/shared';
+import { usePasskey, type MfaChallenge } from './webauthn';
 
 const LAST_USER_KEY = 'os_planner.lastUser';
 const CSRF = { 'X-Requested-With': 'os_planner' };
@@ -27,6 +28,14 @@ export class ApiProblem extends Error {
  * a failed request with a synthetic "504 Gateway Timeout" instead of a network error.
  */
 export const isUnreachable = (e: unknown): boolean => e instanceof HttpErrorResponse && (e.status === 0 || e.status === 502 || e.status === 503 || e.status === 504);
+
+/** The second step a sign-in asked for (`401 mfa_required`), or null when the failure was something else. */
+export function mfaChallengeOf(e: unknown): MfaChallenge | null {
+  const p = toProblem(e);
+  if (p.code !== 'mfa_required') return null;
+  const body = p.details as { challenge?: string; methods?: MfaMethod[] } | null;
+  return body?.challenge ? { challenge: body.challenge, methods: body.methods ?? [] } : null;
+}
 
 /** Turns an HttpErrorResponse into an ApiProblem with a stable machine-readable code. */
 export function toProblem(e: unknown): ApiProblem {
@@ -172,6 +181,34 @@ export class AuthStore {
 
   async login(email: string, password: string): Promise<void> {
     this.apply(await this.post<AuthResponse>('/api/auth/login', { email, password }));
+  }
+
+  /** The answer to the second step of a sign-in. `credential` is for a passkey, `code` for the others. */
+  async completeMfa(challenge: string, method: 'totp' | 'email' | 'recovery', code: string): Promise<void> {
+    this.apply(await this.post<AuthResponse>('/api/auth/mfa/verify', { challenge, method, code }));
+  }
+
+  /** Mails the code of the email step. */
+  async sendEmailCode(challenge: string): Promise<void> {
+    await this.post<unknown>('/api/auth/mfa/email', { challenge });
+  }
+
+  /** The second step with a passkey. False when the person closed the browser's prompt. */
+  async completeWithPasskey(challenge: string): Promise<boolean> {
+    const options = await this.post<Parameters<typeof usePasskey>[0]>('/api/auth/mfa/passkey/options', { challenge });
+    const credential = await usePasskey(options);
+    if (!credential) return false;
+    this.apply(await this.post<AuthResponse>('/api/auth/mfa/verify', { challenge, method: 'passkey', credential }));
+    return true;
+  }
+
+  /** Signing in with a passkey and nothing else. False when the person closed the browser's prompt. */
+  async passkeyLogin(): Promise<boolean> {
+    const start = await this.post<{ options: Parameters<typeof usePasskey>[0]; challenge: string }>('/api/auth/passkey/options', {});
+    const credential = await usePasskey(start.options);
+    if (!credential) return false;
+    this.apply(await this.post<AuthResponse>('/api/auth/passkey/login', { challenge: start.challenge, credential }));
+    return true;
   }
 
   async register(input: RegisterInput): Promise<void> {

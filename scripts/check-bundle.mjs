@@ -121,6 +121,38 @@ if (meta) {
   }
 }
 
+// ---- the sounds of voice channels (phase 20): every file the code asks for is in the build, listed in the service worker's lazy group, and
+// named in CREDITS.md; the helper itself is a chunk of its own (not reachable from the initial files)
+{
+  const code = readFileSync(resolve(root, 'apps/web/src/app/data/voice-sounds.ts'), 'utf8');
+  const wanted = [...new Set([...code.matchAll(/file: '([\w-]+)'/g)].map((m) => `${m[1]}.mp3`))];
+  const sw = existsSync(resolve(browser, 'ngsw.json'))
+    ? JSON.parse(readFileSync(resolve(browser, 'ngsw.json'), 'utf8'))
+    : null;
+  const group = sw?.assetGroups?.find((g) => g.name === 'sounds');
+  const credits = existsSync(resolve(browser, 'sounds/CREDITS.md'))
+    ? readFileSync(resolve(browser, 'sounds/CREDITS.md'), 'utf8')
+    : '';
+  const missing = wanted.filter((f) => !existsSync(resolve(browser, 'sounds', f)));
+  const unlisted = wanted.filter((f) => !group?.urls?.includes(`/sounds/${f}`));
+  const uncredited = wanted.filter((f) => !credits.includes(f));
+  const heavy = wanted.filter(
+    (f) => existsSync(resolve(browser, 'sounds', f)) && readFileSync(resolve(browser, 'sounds', f)).length > 20 * 1024,
+  );
+  const inInitial = [...initialAll].filter(
+    (f) => f.endsWith('.js') && existsSync(resolve(browser, f)) && readFileSync(resolve(browser, f), 'utf8').includes('os-planner:sound'),
+  );
+  results.sounds = {
+    files: wanted.length,
+    missing,
+    notInServiceWorker: group?.installMode === 'lazy' ? unlisted : wanted,
+    notCredited: uncredited,
+    over20kB: heavy,
+    helperInInitialBundle: inInitial,
+    ok: !missing.length && group?.installMode === 'lazy' && !unlisted.length && !uncredited.length && !heavy.length && !inInitial.length,
+  };
+}
+
 if (process.argv.includes('--json')) console.log(JSON.stringify(results, null, 2));
 else {
   console.log(
@@ -133,5 +165,17 @@ else {
       `  ${name.padEnd(9)} ${kb(r.gzip).padStart(9)} (budget ${kb(ROUTE_BUDGET)}) ${r.ok ? 'ok' : 'OVER'}   shared with other routes ${kb(r.sharedWithOtherRoutes)}, loaded later ${kb(r.loadedLater)}`,
     );
 }
-const ok = results.initial.ok && Object.values(results.routes).every((r) => r.ok);
+if (!process.argv.includes('--json')) {
+  const r = results.sounds;
+  console.log(
+    `  sounds    ${r.files} files expected: ${r.ok ? 'ok' : 'PROBLEM'}` +
+      (r.missing.length ? `; missing from the build: ${r.missing.join(', ')}` : '') +
+      (r.notInServiceWorker.length ? `; not in the service worker's lazy group: ${r.notInServiceWorker.join(', ')}` : '') +
+      (r.notCredited.length ? `; not named in CREDITS.md: ${r.notCredited.join(', ')}` : '') +
+      (r.over20kB.length ? `; over 20 kB: ${r.over20kB.join(', ')}` : '') +
+      (r.helperInInitialBundle.length ? '; the helper is in the initial bundle' : ''),
+  );
+}
+const ok =
+  results.initial.ok && Object.values(results.routes).every((r) => r.ok) && results.sounds.ok;
 process.exit(ok ? 0 : 1);

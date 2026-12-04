@@ -25,6 +25,7 @@
     "@os-planner/shared": "*",
     "@prisma/adapter-mariadb": "7.10.1",
     "@prisma/client": "7.10.1",
+    "@simplewebauthn/server": "^14.1.0",
     "@socket.io/redis-adapter": "^8.3.0",
     "@tiptap/y-tiptap": "^3.3.1",
     "argon2": "^0.45.2",

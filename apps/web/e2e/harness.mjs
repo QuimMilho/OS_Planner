@@ -233,7 +233,7 @@ export async function startSite({ port, apiUrl }) {
   // A host that serves the site must allow the API origin itself; it follows config.json.
   const csp = () =>
     [
-      "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+      "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
       `img-src 'self' data: blob: ${current}`, `media-src 'self' blob: ${current}`, "font-src 'self' data:",
       // a CSP host source with http(s) does not cover the realtime WebSocket (ws/wss): list it too
       `connect-src 'self' ${current} ${current.replace(/^http/, 'ws')}`, "worker-src 'self' blob:", "manifest-src 'self'", "object-src 'none'", "frame-ancestors 'none'",

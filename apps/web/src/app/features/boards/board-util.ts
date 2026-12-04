@@ -16,6 +16,10 @@ export const BOARD_ERRORS = [
   'board_limit_reached',
   'column_limit_reached',
   'label_limit_reached',
+  'label_depth',
+  'label_exists',
+  'tab_limit_reached',
+  'tab_exists',
   'move_to_required',
   'last_column',
   'unknown_label',
@@ -86,6 +90,21 @@ export function formatDue(iso: string, allDay: boolean, locale: string): string 
 export const chipStyle = (color: string | null | undefined): Record<string, string> =>
   color ? { background: color, color: textColorOn(color) } : {};
 
+/** `#rrggbb` mixed with white: `amount` 0 is the colour itself, 1 is white. */
+export function tint(hex: string, amount: number): string {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return hex;
+  const mix = (h: string) => Math.round(parseInt(h, 16) + (255 - parseInt(h, 16)) * amount);
+  return '#' + [m[1]!, m[2]!, m[3]!].map((h) => mix(h).toString(16).padStart(2, '0')).join('');
+}
+
+/** The second half of a two-part chip: a tint of the parent's colour, with a text colour that reads on it. */
+export const valueChipStyle = (parentColor: string | null | undefined): Record<string, string> => {
+  if (!parentColor) return {};
+  const bg = tint(parentColor, 0.8);
+  return { background: bg, color: textColorOn(bg) };
+};
+
 export const initials = (name: string): string =>
   name
     .split(/\s+/)
@@ -95,6 +114,14 @@ export const initials = (name: string): string =>
     .join('') || '?';
 
 /** What the board's filter bar holds. */
+/** A tab of a board with the sub-tab that is open: what `?tab=` and `?sub=` hold. */
+export interface TabState {
+  /** The label of the open tab, or null for All. */
+  tab: string | null;
+  /** A child label of the tab's label, `none`, or null for All. */
+  sub: string | null;
+}
+
 export interface BoardFilter {
   text: string;
   /** `any`, `none` (nobody), or a person's id. */

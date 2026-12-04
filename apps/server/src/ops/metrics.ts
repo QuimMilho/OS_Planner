@@ -8,6 +8,7 @@ import {
   Header,
   Inject,
   Injectable,
+  ForbiddenException,
   NotFoundException,
   Query,
   UseGuards,
@@ -15,6 +16,7 @@ import {
 import { SkipThrottle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { z } from 'zod';
+import { MfaService } from '../auth/mfa/mfa.service.js';
 import { TokenService } from '../auth/token.service.js';
 import { Public } from '../common/auth.decorators.js';
 import { Authz } from '../common/authz.js';
@@ -33,6 +35,7 @@ import { DURATION_BUCKETS, HttpStats } from './http-stats.js';
 export class MetricsGuard implements CanActivate {
   constructor(
     private readonly tokens: TokenService,
+    private readonly mfa: MfaService,
     private readonly prisma: PrismaService,
     @Inject(ENV) private readonly env: Env,
   ) {}
@@ -54,6 +57,7 @@ export class MetricsGuard implements CanActivate {
     });
     if (!user?.emailVerifiedAt || !isAdminEmail(this.env, user.email))
       throw new NotFoundException();
+    if (!this.mfa.adminSessionOk(auth.amr)) throw new ForbiddenException('mfa_required_admin');
     return true;
   }
 }

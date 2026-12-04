@@ -364,3 +364,95 @@ export function shareMail(locale: Locale, sharer: string, notebook: string, acce
     validity: '',
   });
 }
+
+// ---------------------------------------------------------------- two-step sign-in (phase 22)
+
+/** What happened to an account's sign-in security, for the notice mail. */
+export type SecurityEvent = 'factor_added' | 'factor_removed' | 'recovery_used' | 'recovery_regenerated' | 'locked' | 'reset_by_admin';
+
+interface SecurityCopy {
+  codeSubject: string;
+  codeBody: (minutes: number) => string;
+  codeIgnore: string;
+  noticeIgnore: string;
+  subjects: Record<SecurityEvent, string>;
+  bodies: Record<SecurityEvent, string>;
+}
+
+const SECURITY_COPY: Record<Locale, SecurityCopy> = {
+  en: {
+    codeSubject: 'Your sign-in code',
+    codeBody: (m) => `Use this code to finish signing in. It is valid for ${m} minutes.`,
+    codeIgnore: "If you didn't try to sign in, someone may know your password: change it now. Never give this code to anybody.",
+    noticeIgnore: "If this was not you, change your password now and turn two-step sign-in off and on again in Settings → Security, or ask an administrator.",
+    subjects: {
+      factor_added: 'A sign-in method was added to your account',
+      factor_removed: 'A sign-in method was removed from your account',
+      recovery_used: 'A recovery code was used to sign in',
+      recovery_regenerated: 'Your recovery codes were replaced',
+      locked: 'Two-step sign-in is locked for a while',
+      reset_by_admin: 'Two-step sign-in was reset by an administrator',
+    },
+    bodies: {
+      factor_added: 'A way to confirm your sign-in (authenticator app, email code or passkey) was added to your OS_Planner account. Your other sessions were signed out.',
+      factor_removed: 'A way to confirm your sign-in was removed from your OS_Planner account. Your other sessions were signed out.',
+      recovery_used: 'One of your recovery codes was used to sign in to your OS_Planner account. Each code works once.',
+      recovery_regenerated: 'A new set of recovery codes was made for your OS_Planner account. The old ones no longer work.',
+      locked: 'There were too many wrong answers to the second step of signing in to your OS_Planner account, so it is locked for 15 minutes.',
+      reset_by_admin: 'An administrator removed all two-step sign-in methods from your OS_Planner account and signed you out everywhere. Set them up again in Settings → Security.',
+    },
+  },
+  pt: {
+    codeSubject: 'O seu código de início de sessão',
+    codeBody: (m) => `Use este código para concluir o início de sessão. É válido durante ${m} minutos.`,
+    codeIgnore: 'Se não tentou iniciar sessão, alguém pode conhecer a sua palavra-passe: altere-a agora. Nunca dê este código a ninguém.',
+    noticeIgnore: 'Se não foi você, altere já a sua palavra-passe e desligue e volte a ligar o início de sessão em dois passos em Definições → Segurança, ou peça ajuda a um administrador.',
+    subjects: {
+      factor_added: 'Foi adicionado um método de início de sessão à sua conta',
+      factor_removed: 'Foi removido um método de início de sessão da sua conta',
+      recovery_used: 'Foi usado um código de recuperação para iniciar sessão',
+      recovery_regenerated: 'Os seus códigos de recuperação foram substituídos',
+      locked: 'O início de sessão em dois passos está bloqueado por momentos',
+      reset_by_admin: 'O início de sessão em dois passos foi reposto por um administrador',
+    },
+    bodies: {
+      factor_added: 'Foi adicionada à sua conta OS_Planner uma forma de confirmar o início de sessão (aplicação de autenticação, código por email ou chave de acesso). As suas outras sessões foram terminadas.',
+      factor_removed: 'Foi removida da sua conta OS_Planner uma forma de confirmar o início de sessão. As suas outras sessões foram terminadas.',
+      recovery_used: 'Foi usado um dos seus códigos de recuperação para iniciar sessão na sua conta OS_Planner. Cada código funciona uma só vez.',
+      recovery_regenerated: 'Foi criado um novo conjunto de códigos de recuperação para a sua conta OS_Planner. Os antigos já não funcionam.',
+      locked: 'Houve demasiadas respostas erradas no segundo passo do início de sessão na sua conta OS_Planner, por isso está bloqueado durante 15 minutos.',
+      reset_by_admin: 'Um administrador removeu todos os métodos de início de sessão em dois passos da sua conta OS_Planner e terminou as suas sessões em todo o lado. Configure-os de novo em Definições → Segurança.',
+    },
+  },
+};
+
+function plainMail(locale: Locale, p: { name: string | null; subject: string; body: string; big?: string; ignore: string }): MailContent {
+  const c = COPY[locale];
+  const text = [c.hello(p.name), '', p.body, '', ...(p.big ? [p.big, ''] : []), p.ignore].join('\n');
+  const html = `<!doctype html>
+<html lang="${locale}"><body style="margin:0;padding:24px;background:#f4f5f7;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1d2330">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+    <table role="presentation" width="520" cellspacing="0" cellpadding="0" style="max-width:520px;background:#ffffff;border-radius:12px;padding:32px">
+      <tr><td>
+        <p style="margin:0 0 16px;font-size:16px">${escapeHtml(c.hello(p.name))}</p>
+        <p style="margin:0 0 24px;font-size:16px;line-height:1.5">${escapeHtml(p.body)}</p>
+        ${p.big ? `<p style="margin:0 0 24px;font-size:32px;letter-spacing:6px;font-weight:700;font-family:ui-monospace,Menlo,Consolas,monospace">${escapeHtml(p.big)}</p>` : ''}
+        <p style="margin:0;font-size:13px;color:#5b6475">${escapeHtml(p.ignore)}</p>
+      </td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`;
+  return { subject: p.subject, text, html };
+}
+
+/** The code of the email second step (no button: the person types it). */
+export function mfaCodeMail(locale: Locale, name: string, code: string, minutes: number): MailContent {
+  const c = SECURITY_COPY[locale];
+  return plainMail(locale, { name, subject: `${c.codeSubject}: ${code}`, body: c.codeBody(minutes), big: code, ignore: c.codeIgnore });
+}
+
+/** Tells the owner that something about the sign-in security of the account changed. */
+export function securityNoticeMail(locale: Locale, name: string, event: SecurityEvent): MailContent {
+  const c = SECURITY_COPY[locale];
+  return plainMail(locale, { name, subject: c.subjects[event], body: c.bodies[event], ignore: c.noticeIgnore });
+}

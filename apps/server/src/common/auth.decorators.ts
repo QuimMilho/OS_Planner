@@ -4,6 +4,8 @@ export interface AuthUser {
   id: string;
   /** Refresh-token family of the session that issued this access token. */
   sessionId: string;
+  /** How the person signed in (`pwd`, `totp`, `email`, `passkey`, `recovery`); `['pwd']` for a token without the claim. */
+  amr: string[];
   /** When the access token stops being valid (seconds since the epoch). */
   expiresAt?: number;
 }

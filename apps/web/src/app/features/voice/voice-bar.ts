@@ -1,14 +1,16 @@
-import { Component, computed, inject, input } from '@angular/core';
+import { Component, ElementRef, HostListener, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslocoPipe } from '@jsverse/transloco';
+import { backgroundsSupported } from '../../data/voice-background-ids';
 import { VoiceService } from '../../data/voice-service';
+import { BackgroundChoices } from './background-choices';
 
 /** The call's buttons: microphone, headphones, camera, screen, leave. What is on is shown, and so is whatever the person may not do. */
 @Component({
   selector: 'app-voice-controls',
-  imports: [MatIconModule, MatTooltipModule, TranslocoPipe],
+  imports: [MatIconModule, MatTooltipModule, TranslocoPipe, BackgroundChoices],
   template: `
     <button
       type="button"
@@ -56,6 +58,34 @@ import { VoiceService } from '../../data/voice-service';
     >
       <mat-icon>{{ voice.cameraOn() ? 'videocam' : 'videocam_off' }}</mat-icon>
     </button>
+    @if (voice.canVideo() && bgSupported) {
+      <button
+        type="button"
+        class="ctl small"
+        [class.live]="voice.background() !== 'none'"
+        (click)="toggleMenu($event)"
+        [attr.aria-expanded]="menu()"
+        aria-haspopup="dialog"
+        [attr.aria-label]="'voice.bar.background' | transloco"
+        [matTooltip]="'voice.bar.background' | transloco"
+        data-voice-background-menu
+        [attr.data-background]="voice.background()"
+      >
+        <mat-icon>blur_on</mat-icon>
+      </button>
+      @if (menu()) {
+        <div
+          class="pop"
+          role="dialog"
+          [attr.aria-label]="'voice.bar.background' | transloco"
+          [style.left.px]="pos().left"
+          [style.bottom.px]="pos().bottom"
+          data-voice-background-panel
+        >
+          <app-background-choices />
+        </div>
+      }
+    }
     <button
       type="button"
       class="ctl"
@@ -111,6 +141,28 @@ import { VoiceService } from '../../data/voice-service';
       background: var(--accent);
       color: var(--mat-sys-on-primary);
     }
+    .ctl.small {
+      width: 28px;
+      height: 28px;
+      align-self: center;
+    }
+    .ctl.small mat-icon {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+    }
+    .pop {
+      position: fixed;
+      z-index: 60;
+      width: min(340px, calc(100vw - 16px));
+      max-height: min(70vh, 460px);
+      overflow: auto;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+    }
     .ctl.leave {
       background: var(--mat-sys-error);
       color: var(--mat-sys-on-error);
@@ -124,6 +176,33 @@ import { VoiceService } from '../../data/voice-service';
 })
 export class VoiceControls {
   protected readonly voice = inject(VoiceService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  protected readonly bgSupported = backgroundsSupported();
+  protected readonly menu = signal(false);
+  protected readonly pos = signal({ left: 8, bottom: 8 });
+
+  /** The panel opens above the button, kept inside the window. */
+  protected toggleMenu(event: Event): void {
+    event.stopPropagation();
+    if (!this.menu()) {
+      const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      this.pos.set({
+        left: Math.max(8, Math.min(r.left, innerWidth - 348)),
+        bottom: Math.max(8, innerHeight - r.top + 8),
+      });
+    }
+    this.menu.update((v) => !v);
+  }
+
+  @HostListener('document:click', ['$event'])
+  protected outside(event: Event): void {
+    if (this.menu() && !this.host.nativeElement.contains(event.target as Node)) this.menu.set(false);
+  }
+
+  @HostListener('document:keydown.escape')
+  protected escape(): void {
+    this.menu.set(false);
+  }
 }
 
 /**

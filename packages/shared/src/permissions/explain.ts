@@ -1,7 +1,10 @@
 import { ALL_PERMISSIONS, PERMISSION_NAMES, Permission, type PermissionName } from './bits';
 import {
   GATED_BY,
+  MFA_ADMIN_EXTRAS,
+  MFA_ELEVATED,
   computePermissions,
+  mfaRestricted,
   type Level,
   type Overwrite,
   type PermissionInput,
@@ -25,6 +28,8 @@ export type Reason =
     }
   /** Taken away because the matching `VIEW_*` permission is missing. */
   | { kind: 'masked'; missing: PermissionName }
+  /** Taken away because the team requires two-step sign-in and this account has no authenticator app or passkey. */
+  | { kind: 'mfa' }
   /** Nothing ever granted it. */
   | { kind: 'none' };
 
@@ -59,7 +64,9 @@ export function explainPermissions(input: PermissionInput): Explanation {
 
   const everyoneAdmin = on(input.everyone, Permission.ADMINISTRATOR);
   const adminRoles = held.filter((id) => on(roles[id]!, Permission.ADMINISTRATOR));
-  if (everyoneAdmin || adminRoles.length)
+  const isAdmin = everyoneAdmin || adminRoles.length > 0;
+  const restricted = mfaRestricted(input);
+  if (isAdmin && !restricted)
     return all({ kind: 'administrator', roleIds: everyoneAdmin ? [] : adminRoles });
 
   const state = new Map<PermissionName, Decision>();
@@ -153,6 +160,16 @@ export function explainPermissions(input: PermissionInput): Explanation {
   };
   for (const lv of input.chain ?? []) level(lv);
   level(input.channel);
+
+  // The team's two-step policy, after the overwrites (as in computePermissions).
+  if (restricted) {
+    const held = MFA_ELEVATED | (isAdmin ? MFA_ADMIN_EXTRAS : 0n);
+    for (const permission of PERMISSION_NAMES) {
+      const d = state.get(permission)!;
+      if (d.granted && on(held, Permission[permission]))
+        state.set(permission, { permission, granted: false, reason: { kind: 'mfa' } });
+    }
+  }
 
   // Without the VIEW_* bit of a container everything that acts inside it is taken away.
   for (const { view, dependents } of GATED_BY) {

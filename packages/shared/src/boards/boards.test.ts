@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { comparePositions, evenPositions, positionBetween, POSITION_REBALANCE_LENGTH } from '../dto/position';
-import { createTaskSchema, moveTaskSchema, updateTaskSchema, type TaskDto } from '../dto/boards';
+import { createLabelSchema, createTaskSchema, moveTaskSchema, updateLabelSchema, updateTaskSchema, type TaskDto } from '../dto/boards';
+import { droppedLabelIds, labelFullName, naturalCompare, normalizeLabelIds, splitLabelName, taskMatchesTab } from './families';
 import { syncOpSchema } from '../dto/sync';
 import { contrastRatio, LABEL_COLORS, textColorOn } from './color';
 import { taskDocFromText, taskDocText, validateTaskDescription } from './description';
@@ -222,5 +223,80 @@ describe('task schemas', () => {
       { opId: ID, type: 'task.restore', id: ID2 },
     ];
     for (const op of ops) expect(syncOpSchema.safeParse(op).success, op.type).toBe(true);
+  });
+});
+
+describe('label families (phase 19)', () => {
+  const labels = [
+    { id: 'sprint', name: 'sprint' },
+    { id: 's1', name: '01', parentId: 'sprint' },
+    { id: 's2', name: '02', parentId: 'sprint' },
+    { id: 's3', name: '03', parentId: 'sprint' },
+    { id: 'ver', name: 'version' },
+    { id: 'v1', name: '1.0', parentId: 'ver' },
+    { id: 'bug', name: 'bug' },
+  ];
+
+  it('keeps one label per family, the one that is new', () => {
+    expect(normalizeLabelIds(['s1', 's2'], ['s1'], labels)).toEqual(['s2']);
+    expect(normalizeLabelIds(['s1', 's2'], ['s2'], labels)).toEqual(['s1']);
+    expect(normalizeLabelIds(['s2'], ['s1'], labels)).toEqual(['s2']);
+  });
+
+  it('lets the last of several new labels win', () => {
+    expect(normalizeLabelIds(['s3', 's1', 's2'], [], labels)).toEqual(['s2']);
+    expect(normalizeLabelIds(['s2', 's3'], ['s1'], labels)).toEqual(['s3']);
+  });
+
+  it('treats the parent as a member of its family and leaves other labels alone', () => {
+    expect(normalizeLabelIds(['sprint', 's1', 'bug', 'v1'], ['sprint', 'bug'], labels)).toEqual(['s1', 'bug', 'v1']);
+    expect(normalizeLabelIds(['bug', 'v1', 's1'], [], labels)).toEqual(['bug', 'v1', 's1']);
+  });
+
+  it('with no new member keeps the last in the patch; ignores unknown labels and repeats', () => {
+    expect(normalizeLabelIds(['s1', 's2'], ['s1', 's2'], labels)).toEqual(['s2']);
+    expect(normalizeLabelIds(['zzz', 's1', 's1'], [], labels)).toEqual(['zzz', 's1']);
+    expect(normalizeLabelIds([], ['s1'], labels)).toEqual([]);
+  });
+
+  it('reports what was dropped', () => {
+    const stored = normalizeLabelIds(['s1', 's2'], ['s1'], labels);
+    expect(droppedLabelIds(['s1', 's2'], stored)).toEqual(['s1']);
+  });
+
+  it('splits parent:value names', () => {
+    expect(splitLabelName('sprint:01')).toEqual({ parent: 'sprint', value: '01' });
+    expect(splitLabelName(' a : b ')).toEqual({ parent: 'a', value: 'b' });
+    expect(splitLabelName('plain')).toBeNull();
+    expect(splitLabelName('a:b:c')).toBeNull();
+    expect(splitLabelName(':b')).toBeNull();
+    expect(splitLabelName('a:')).toBeNull();
+  });
+
+  it('names a child with its parent and sorts naturally', () => {
+    expect(labelFullName(labels[1]!, labels)).toBe('sprint:01');
+    expect(labelFullName(labels[0]!, labels)).toBe('sprint');
+    expect(['s10', 's9', 's2'].sort(naturalCompare)).toEqual(['s2', 's9', 's10']);
+  });
+
+  it('filters by tab and sub-tab', () => {
+    expect(taskMatchesTab(['s1'], 'sprint', labels)).toBe(true);
+    expect(taskMatchesTab(['sprint'], 'sprint', labels)).toBe(true);
+    expect(taskMatchesTab(['bug'], 'sprint', labels)).toBe(false);
+    expect(taskMatchesTab(['s1'], 'sprint', labels, 's1')).toBe(true);
+    expect(taskMatchesTab(['s1'], 'sprint', labels, 's2')).toBe(false);
+    expect(taskMatchesTab(['bug'], 'sprint', labels, 'none')).toBe(true);
+    expect(taskMatchesTab(['s1'], 'sprint', labels, 'none')).toBe(false);
+    expect(taskMatchesTab(['s1', 'bug'], 's1', labels)).toBe(true);
+    expect(taskMatchesTab(['s2'], 's1', labels)).toBe(false);
+    expect(taskMatchesTab(['bug'], 'bug', labels)).toBe(true);
+    expect(taskMatchesTab(['bug'], 'missing', labels)).toBe(false);
+  });
+
+  it('refuses a colon in a new label name and keeps parentId out of an update', () => {
+    expect(createLabelSchema.safeParse({ id: ID, name: 'a:b', color: '#112233' }).success).toBe(false);
+    expect(createLabelSchema.safeParse({ id: ID, name: '01', color: '#112233', parentId: ID2 }).success).toBe(true);
+    expect(updateLabelSchema.safeParse({ name: 'a:b' }).success).toBe(false);
+    expect(Object.keys(updateLabelSchema.shape)).not.toContain('parentId');
   });
 });

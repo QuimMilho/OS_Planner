@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -144,9 +145,11 @@ export class MembershipService {
 
     const heir = await this.prisma.user.findFirst({
       where: { id: newOwnerId, teamMemberships: { some: { teamId } } },
-      select: { email: true, displayName: true, locale: true },
+      select: { email: true, displayName: true, locale: true, mfaStrongAt: true },
     });
     if (!heir) throw new UnprocessableEntityException('not_a_member');
+    // an owner is never masked, so a team that requires two-step sign-in cannot be handed to somebody without a strong factor
+    if (access.team.mfaRequired && heir.mfaStrongAt === null) throw new ConflictException('mfa_owner_required');
 
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.team.updateMany({

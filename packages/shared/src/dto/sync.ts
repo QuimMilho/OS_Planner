@@ -22,6 +22,7 @@ import {
   updateLabelSchema,
   updateTaskSchema,
   type BoardDto,
+  type BoardTabDto,
   type ColumnDto,
   type LabelDto,
   type TaskDto,
@@ -179,6 +180,8 @@ export interface SpaceChangesDto {
   columns?: ColumnDto[];
   tasks?: TaskDto[];
   labels?: LabelDto[];
+  /** Shared tabs of the boards the person may see (phase 19); tombstones included. */
+  tabs?: BoardTabDto[];
   /** Boards of this space the person may not see (a board overwrite denies VIEW_BOARDS): drop what is held locally. */
   hiddenBoards?: string[];
   /** Tasks that moved to a board of another space after the cursor: drop them from this one (unless already held under the new space). */

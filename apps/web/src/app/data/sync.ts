@@ -619,7 +619,7 @@ export class Sync {
   private async apply(changes: SpaceChangesDto): Promise<void> {
     const db = this.dbs.db;
     const leftOut = await this.scope.excludedNow();
-    await db.transaction('rw', [db.notebooks, db.categories, db.pages, db.contents, db.outbox, db.boards, db.columns, db.tasks, db.labels, db.events], async () => {
+    await db.transaction('rw', [db.notebooks, db.categories, db.pages, db.contents, db.outbox, db.boards, db.columns, db.tasks, db.labels, db.boardTabs, db.events], async () => {
       const protectedIds = new Set((await db.outbox.toArray()).map((o) => ('id' in o.op ? o.op.id : '')));
       // events (one with changes waiting to be sent keeps them until they have gone); the ones the person may not see (any more) are dropped
       if (changes.events?.length) await db.events.bulkPut(changes.events.filter((e) => !protectedIds.has(e.id)));
@@ -628,6 +628,7 @@ export class Sync {
       if (changes.boards?.length) await db.boards.bulkPut(changes.boards);
       if (changes.columns?.length) await db.columns.bulkPut(changes.columns);
       if (changes.labels?.length) await db.labels.bulkPut(changes.labels);
+      if (changes.tabs?.length) await db.boardTabs.bulkPut(changes.tabs);
       if (changes.tasks?.length) await db.tasks.bulkPut(changes.tasks.filter((t) => !protectedIds.has(t.id)));
       const keep = <T extends { id: string }>(rows: T[]) => rows.filter((r) => !protectedIds.has(r.id));
       await db.notebooks.bulkPut(keep(changes.notebooks));

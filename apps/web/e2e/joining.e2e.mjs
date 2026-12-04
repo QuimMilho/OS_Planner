@@ -35,6 +35,16 @@ after(async () => {
   await stack?.stop();
 });
 
+/** The rail items that are lit (by name), and the ones that say they are the current page: they must be the same single item. */
+async function lit(page) {
+  return page.evaluate(() => {
+    const name = (e) => e.dataset.rail ?? `team:${e.dataset.team}`;
+    const on = [...document.querySelectorAll('app-rail .item.on')].map(name);
+    const current = [...document.querySelectorAll('app-rail [aria-current=page]')].map(name);
+    return JSON.stringify(on) === JSON.stringify(current) ? on : { on, current };
+  });
+}
+
 async function device() {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
@@ -285,7 +295,10 @@ describe('joining teams', () => {
 
     // --- Cleo finds it in the directory and asks to join
     const cleo = await account('Cleo Curious');
+    assert.deepEqual(await lit(cleo.page), ['home']);
     await cleo.page.click('app-rail [data-rail=directory]');
+    await cleo.page.waitForSelector('[data-directory-team]');
+    assert.deepEqual(await lit(cleo.page), ['directory'], 'only Discovery is lit on the directory');
     const card = cleo.page.locator('[data-directory-team="Gamma"]');
     await card.waitFor();
     assert.match(await card.innerText(), /We make gamma rays/);
@@ -295,6 +308,12 @@ describe('joining teams', () => {
     await card.locator('[data-requested]').waitFor();
 
     // --- the owner sees a badge, then the request, and approves it
+    await owner.page.goto(`${base}/app`);
+    await owner.page.locator('app-rail [data-rail-badge="Gamma"]').waitFor();
+    assert.deepEqual(await lit(owner.page), ['home']);
+    await owner.page.goto(`${base}/app/t/${teamId}`);
+    await owner.page.waitForSelector('app-rail');
+    assert.deepEqual(await lit(owner.page), ['team:Gamma'], 'only the team inside a team');
     await owner.page.goto(`${base}/app`);
     await owner.page.locator('app-rail [data-rail-badge="Gamma"]').waitFor();
     assert.equal(await owner.page.locator('app-rail [data-rail-badge="Gamma"]').innerText(), '1');

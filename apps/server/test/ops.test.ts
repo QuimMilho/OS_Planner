@@ -118,6 +118,10 @@ describe('log scrubbing', () => {
       'push to https://fcm.googleapis.com/[device] failed',
     );
     expect(scrub('{"password":"hunter22"}')).toBe('{"password":"[redacted]"}');
+    // two-step sign-in (phase 22): codes, challenges and credentials never reach a log line
+    expect(scrub('{"code":"123456"}')).toBe('{"code":"[redacted]"}');
+    expect(scrub('verify challenge=AbCdEf0123456789 failed')).toBe('verify challenge=[redacted] failed');
+    expect(scrub('{"credential":"eyJraWQ"}')).toBe('{"credential":"[redacted]"}');
     expect(scrub('OS_Planner API listening on http://localhost:3000')).toBe(
       'OS_Planner API listening on http://localhost:3000',
     );

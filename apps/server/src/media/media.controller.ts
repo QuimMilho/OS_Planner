@@ -22,6 +22,7 @@ import { diskStorage } from 'multer';
 import { idSchema, mediaUploadFieldsSchema, type MediaDto, type MediaUploadFields } from '@os-planner/shared';
 import { z } from 'zod';
 import { CurrentUser, Public, RequireVerified, type AuthUser } from '../common/auth.decorators.js';
+import { MfaService } from '../auth/mfa/mfa.service.js';
 import { TokenService } from '../auth/token.service.js';
 import { ENV, type Env } from '../config/env.js';
 import { MediaService, type UploadedTempFile } from './media.service.js';
@@ -50,6 +51,7 @@ export class MediaController {
   constructor(
     private readonly media: MediaService,
     private readonly tokens: TokenService,
+    private readonly mfa: MfaService,
   ) {}
 
   @RequireVerified()
@@ -104,7 +106,10 @@ export class MediaController {
     const header = req.headers.authorization;
     if (header?.startsWith('Bearer ')) {
       const user = await this.tokens.verifyAccess(header.slice(7).trim());
-      if (user) return user.id;
+      if (user) {
+        await this.mfa.assertEnrolled(user.id); // MFA_REQUIRED=all
+        return user.id;
+      }
     }
     throw new UnauthorizedException('invalid_or_expired_token');
   }

@@ -190,3 +190,13 @@ describe('patchFromFields', () => {
     expect(patchFromFields('event', { timing: { startAt: 'a', endAt: 'b' } })).toEqual({ startAt: 'a', endAt: 'b' });
   });
 });
+
+describe('label sets (phase 19)', () => {
+  it('compares a label set without its order, so identical sets are not a conflict', () => {
+    const mine = fieldValue('task', 'labelIds', { labelIds: ['b', 'a', 'c'] }, 'patch');
+    const server = fieldValue('task', 'labelIds', { labelIds: ['a', 'b', 'c'] }, 'dto');
+    expect(sameValue(mine, server)).toBe(true);
+    expect(mine).toEqual(['a', 'b', 'c']);
+    expect(sameValue(fieldValue('task', 'labelIds', { labelIds: ['a'] }, 'patch'), server)).toBe(false);
+  });
+});
