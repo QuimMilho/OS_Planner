@@ -46,3 +46,7 @@ linux:
   # "x64" is written out: for Linux targets ${arch} expands to x86_64 (AppImage, rpm) or amd64 (deb), and
   # scripts/publish-desktop.mjs recognises the files by the name linux-x64.<ext>. Only x64 is built.
   artifactName: OS_Planner-${version}-linux-x64.${ext}
+rpm:
+  # The default, multi-threaded xz ("xzmt"), makes rpmbuild use several GB of memory and get killed (no exit code)
+  # inside Docker Desktop's VM. gzip is a little bigger but builds anywhere.
+  compression: gzip
