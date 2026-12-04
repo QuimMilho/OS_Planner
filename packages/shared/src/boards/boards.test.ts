@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { comparePositions, evenPositions, positionBetween, POSITION_REBALANCE_LENGTH } from '../dto/position';
 import { createLabelSchema, createTaskSchema, moveTaskSchema, updateLabelSchema, updateTaskSchema, type TaskDto } from '../dto/boards';
-import { droppedLabelIds, labelFullName, naturalCompare, normalizeLabelIds, splitLabelName, taskMatchesTab } from './families';
+import { droppedLabelIds, labelFullName, naturalCompare, normalizeLabelIds, splitLabelName } from './families';
+import { reconcileLabelColumn, type LabelColumnRef } from './label-columns';
 import { syncOpSchema } from '../dto/sync';
 import { contrastRatio, LABEL_COLORS, textColorOn } from './color';
 import { taskDocFromText, taskDocText, validateTaskDescription } from './description';
@@ -115,6 +116,34 @@ describe('task description', () => {
     const res = validateTaskDescription(doc);
     expect(res.ok).toBe(true);
     expect(taskDocText(doc as never)).toBe('Hello one nested');
+  });
+
+  // What TipTap's link mark really writes: five attributes, `null` when unset.
+  const editorLink = (href: string, over: Record<string, unknown> = {}) => ({
+    type: 'link',
+    attrs: { href, target: '_blank', rel: 'noopener noreferrer nofollow', class: null, title: null, ...over },
+  });
+
+  it('accepts a link as the editor writes it, null attributes included', () => {
+    const doc = { type: 'doc', content: [p('https://example.com/a?b=1', [editorLink('https://example.com/a?b=1')])] };
+    const res = validateTaskDescription(doc);
+    expect(res.ok).toBe(true);
+    // stored as received: nothing is rewritten
+    expect(res.ok && res.doc).toEqual(doc);
+    expect(validateTaskDescription({ type: 'doc', content: [p('x', [editorLink('mailto:a@b.test', { target: null, rel: null, title: 'A title' })])] }).ok).toBe(true);
+  });
+
+  it.each([
+    ['a title of 501 characters', { title: 'x'.repeat(501) }, 'bad_attrs'],
+    ['a title that is not text', { title: 5 }, 'bad_attrs'],
+    ['target _self', { target: '_self' }, 'bad_attrs'],
+    ['a numeric rel', { rel: 5 }, 'bad_attrs'],
+    ['a class of 201 characters', { class: 'x'.repeat(201) }, 'bad_attrs'],
+    ['an unknown attribute', { onclick: 'x' }, 'unknown_attr'],
+    ['a script link', { href: 'javascript:alert(1)' }, 'bad_link'],
+  ])('refuses a link with %s', (_name, over, reason) => {
+    const res = validateTaskDescription({ type: 'doc', content: [p('x', [editorLink('https://example.com', over)])] });
+    expect(res).toEqual({ ok: false, reason });
   });
 
   it('treats nothing and an empty document as no description', () => {
@@ -279,24 +308,80 @@ describe('label families (phase 19)', () => {
     expect(['s10', 's9', 's2'].sort(naturalCompare)).toEqual(['s2', 's9', 's10']);
   });
 
-  it('filters by tab and sub-tab', () => {
-    expect(taskMatchesTab(['s1'], 'sprint', labels)).toBe(true);
-    expect(taskMatchesTab(['sprint'], 'sprint', labels)).toBe(true);
-    expect(taskMatchesTab(['bug'], 'sprint', labels)).toBe(false);
-    expect(taskMatchesTab(['s1'], 'sprint', labels, 's1')).toBe(true);
-    expect(taskMatchesTab(['s1'], 'sprint', labels, 's2')).toBe(false);
-    expect(taskMatchesTab(['bug'], 'sprint', labels, 'none')).toBe(true);
-    expect(taskMatchesTab(['s1'], 'sprint', labels, 'none')).toBe(false);
-    expect(taskMatchesTab(['s1', 'bug'], 's1', labels)).toBe(true);
-    expect(taskMatchesTab(['s2'], 's1', labels)).toBe(false);
-    expect(taskMatchesTab(['bug'], 'bug', labels)).toBe(true);
-    expect(taskMatchesTab(['bug'], 'missing', labels)).toBe(false);
-  });
-
   it('refuses a colon in a new label name and keeps parentId out of an update', () => {
     expect(createLabelSchema.safeParse({ id: ID, name: 'a:b', color: '#112233' }).success).toBe(false);
     expect(createLabelSchema.safeParse({ id: ID, name: '01', color: '#112233', parentId: ID2 }).success).toBe(true);
     expect(updateLabelSchema.safeParse({ name: 'a:b' }).success).toBe(false);
     expect(Object.keys(updateLabelSchema.shape)).not.toContain('parentId');
+  });
+});
+
+// Phase 26: label columns. Columns: Todo (plain), QA (label qa), Review (label rev), Done (plain, kind irrelevant here).
+describe('reconcileLabelColumn', () => {
+  const cols: LabelColumnRef[] = [
+    { id: 'todo', position: 'a0' },
+    { id: 'qa', position: 'a1', labelId: 'L-qa' },
+    { id: 'rev', position: 'a2', labelId: 'L-rev' },
+    { id: 'done', position: 'a3' },
+  ];
+  const at = (columnId: string, ...labelIds: string[]) => ({ columnId, labelIds });
+
+  it('rule 1: moving into a label column adds its label and removes the other label-column labels', () => {
+    const r = reconcileLabelColumn(at('rev', 'L-rev', 'bug'), { columnId: 'qa' }, cols);
+    expect(r).toMatchObject({ columnId: 'qa', labelIds: ['bug', 'L-qa'], columnChanged: true, byLabel: false });
+    expect(r.added).toEqual(['L-qa']);
+    expect(r.removed).toEqual(['L-rev']);
+  });
+
+  it('rule 2: moving into a plain column removes every label that links to a column of the board', () => {
+    expect(reconcileLabelColumn(at('qa', 'L-qa', 'bug'), { columnId: 'done' }, cols).labelIds).toEqual(['bug']);
+    expect(reconcileLabelColumn(at('qa', 'L-qa', 'L-rev'), { columnId: 'todo' }, cols).labelIds).toEqual([]);
+  });
+
+  it('rule 3: gaining a label-column label moves the task there, to the end', () => {
+    const r = reconcileLabelColumn(at('todo', 'bug'), { labelIds: ['bug', 'L-qa'] }, cols);
+    expect(r).toMatchObject({ columnId: 'qa', labelIds: ['bug', 'L-qa'], columnChanged: true, byLabel: true });
+  });
+
+  it('rule 4: losing the label of its column moves the task to the nearest plain column on the left, else the first plain one', () => {
+    expect(reconcileLabelColumn(at('qa', 'L-qa'), { labelIds: [] }, cols)).toMatchObject({ columnId: 'todo', labelIds: [], byLabel: true });
+    // review has the plain todo ... qa between: the nearest plain column on its left is todo
+    expect(reconcileLabelColumn(at('rev', 'L-rev'), { labelIds: [] }, cols).columnId).toBe('todo');
+    // a label column first on the board: no plain column to the left, so the first plain one
+    const odd: LabelColumnRef[] = [{ id: 'qa', position: 'a0', labelId: 'L-qa' }, { id: 'todo', position: 'a1' }];
+    expect(reconcileLabelColumn(at('qa', 'L-qa'), { labelIds: [] }, odd).columnId).toBe('todo');
+  });
+
+  it('rule 5: several label-column labels arriving at once, the last in the patch wins', () => {
+    const r = reconcileLabelColumn(at('todo'), { labelIds: ['L-qa', 'L-rev'] }, cols);
+    expect(r).toMatchObject({ columnId: 'rev', labelIds: ['L-rev'] });
+    expect(reconcileLabelColumn(at('todo'), { labelIds: ['L-rev', 'L-qa'] }, cols).columnId).toBe('qa');
+  });
+
+  it('a label gained while in another label column replaces that column and its label', () => {
+    expect(reconcileLabelColumn(at('qa', 'L-qa'), { labelIds: ['L-qa', 'L-rev'] }, cols)).toMatchObject({ columnId: 'rev', labelIds: ['L-rev'] });
+  });
+
+  it('labels that link to no column are untouched, and nothing changes when nothing applies', () => {
+    const r = reconcileLabelColumn(at('todo', 'bug', 'urgent'), { labelIds: ['bug', 'urgent', 'extra'] }, cols);
+    expect(r).toMatchObject({ columnId: 'todo', labelIds: ['bug', 'urgent', 'extra'], columnChanged: false });
+    expect(reconcileLabelColumn(at('qa', 'L-qa', 'bug'), { labelIds: ['L-qa', 'bug'] }, cols)).toMatchObject({ columnId: 'qa', columnChanged: false, added: [], removed: [] });
+  });
+
+  it('a creation: the label-column labels decide the column, else the column asked for decides', () => {
+    expect(reconcileLabelColumn(at('todo'), { columnId: 'todo', labelIds: ['L-qa'], labelsWin: true }, cols).columnId).toBe('qa');
+    expect(reconcileLabelColumn(at('todo'), { columnId: 'rev', labelIds: ['bug'], labelsWin: true }, cols)).toMatchObject({ columnId: 'rev', labelIds: ['bug', 'L-rev'] });
+  });
+
+  it('never throws on a legacy set: a plain column holding a label-column label loses it, an unknown column is ignored', () => {
+    expect(reconcileLabelColumn(at('todo', 'L-qa'), { labelIds: ['L-qa', 'bug'] }, cols)).toMatchObject({ columnId: 'todo', labelIds: ['bug'] });
+    expect(reconcileLabelColumn(at('done', 'L-rev', 'bug'), { labelIds: ['bug', 'L-rev'] }, cols).columnId).toBe('done');
+    expect(reconcileLabelColumn(at('todo', 'bug'), { columnId: 'gone' }, cols)).toMatchObject({ columnId: 'todo', labelIds: ['bug'] });
+    expect(reconcileLabelColumn(at('todo'), { labelIds: ['L-qa'] }, [])).toMatchObject({ columnId: 'todo', labelIds: ['L-qa'] });
+  });
+
+  it('a board whose columns are all label columns keeps the task put and its label', () => {
+    const only: LabelColumnRef[] = [{ id: 'qa', position: 'a0', labelId: 'L-qa' }];
+    expect(reconcileLabelColumn(at('qa', 'L-qa'), { labelIds: [] }, only)).toMatchObject({ columnId: 'qa', labelIds: ['L-qa'] });
   });
 });

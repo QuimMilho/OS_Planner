@@ -6,12 +6,15 @@ import {
   type BoardDetailDto,
   type BoardDto,
   type BoardPermissionsDto,
-  type BoardTabDto,
-  type CreateBoardTabInput,
+  type ApplyStatusesInput,
+  type ApplyStatusesResultDto,
+  type CreateStatusInput,
   type GroupLabelsInput,
   type GroupLabelsResultDto,
-  type OrderBoardTabsInput,
-  type UpdateBoardTabInput,
+  type OrderColumnsInput,
+  type OrderStatusesInput,
+  type SpaceStatusDto,
+  type UpdateStatusInput,
   type ColumnDto,
   type CreateBoardInput,
   type CreateColumnInput,
@@ -39,8 +42,9 @@ import {
 import {
   activityQuerySchema,
   addChecklistItemSchema,
+  applyStatusesSchema,
   createBoardSchema,
-  createBoardTabSchema,
+  createStatusSchema,
   createColumnSchema,
   createCommentSchema,
   createLabelSchema,
@@ -50,11 +54,12 @@ import {
   editChecklistItemSchema,
   groupLabelsSchema,
   moveTaskSchema,
-  orderBoardTabsSchema,
+  orderColumnsSchema,
+  orderStatusesSchema,
   taskAttachmentFieldsSchema,
   taskQuerySchema,
   updateBoardSchema,
-  updateBoardTabSchema,
+  updateStatusSchema,
   updateColumnSchema,
   updateCommentSchema,
   updateLabelSchema,
@@ -64,8 +69,8 @@ import {
 import type { z } from 'zod';
 import { CurrentUser, RequireVerified, type AuthUser } from '../common/auth.decorators.js';
 import type { UploadedTempFile } from '../media/media.service.js';
-import { BoardTabsService } from './board-tabs.service.js';
 import { BoardsService } from './boards.service.js';
+import { StatusesService } from './statuses.service.js';
 import { LabelsService } from './labels.service.js';
 import { TaskAttachmentsService } from './task-attachments.service.js';
 import { TaskCommentsService } from './task-comments.service.js';
@@ -139,6 +144,14 @@ export class BoardsController {
     return this.boards.createColumn(u.id, id, body);
   }
 
+  /** Puts the columns in the given order: every live column of the board exactly once (`422 bad_order` otherwise). */
+  @HttpCode(200)
+  @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
+  @Put('boards/:id/columns/order')
+  orderColumns(@CurrentUser() u: AuthUser, @Id() id: string, @Body({ schema: orderColumnsSchema }) body: OrderColumnsInput): Promise<ColumnDto[]> {
+    return this.boards.orderColumns(u.id, id, body);
+  }
+
   @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
   @Patch('columns/:id')
   updateColumn(@CurrentUser() u: AuthUser, @Id() id: string, @Body({ schema: updateColumnSchema }) body: UpdateColumnInput): Promise<ColumnDto> {
@@ -154,42 +167,50 @@ export class BoardsController {
   }
 }
 
-/** The shared tabs of a board (phase 19): saved label filters. Everyone who sees the board sees them; MANAGE_BOARDS changes them. */
+/** The default columns of a team or project space (phase 26). Reading needs VIEW_BOARDS in the space, writing MANAGE_BOARDS. */
 @Controller()
-export class BoardTabsController {
-  constructor(private readonly tabs: BoardTabsService) {}
+export class StatusesController {
+  constructor(private readonly statuses: StatusesService) {}
 
   @Authz({ scope: 'board' })
-  @Get('boards/:id/tabs')
-  list(@CurrentUser() u: AuthUser, @Id() boardId: string): Promise<BoardTabDto[]> {
-    return this.tabs.list(u.id, boardId);
+  @Get('spaces/:id/statuses')
+  list(@CurrentUser() u: AuthUser, @Id() spaceId: string): Promise<SpaceStatusDto[]> {
+    return this.statuses.list(u.id, spaceId);
   }
 
-  /** The board comes from the path, never the body. */
+  /** The space comes from the path, never the body. */
   @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
-  @Post('boards/:id/tabs')
-  create(@CurrentUser() u: AuthUser, @Id() boardId: string, @Body({ schema: createBoardTabSchema }) body: CreateBoardTabInput): Promise<BoardTabDto> {
-    return this.tabs.create(u.id, boardId, body);
+  @Post('spaces/:id/statuses')
+  create(@CurrentUser() u: AuthUser, @Id() spaceId: string, @Body({ schema: createStatusSchema }) body: CreateStatusInput): Promise<SpaceStatusDto> {
+    return this.statuses.create(u.id, spaceId, body);
   }
 
   @HttpCode(200)
   @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
-  @Put('boards/:id/tabs/order')
-  order(@CurrentUser() u: AuthUser, @Id() boardId: string, @Body({ schema: orderBoardTabsSchema }) body: OrderBoardTabsInput): Promise<BoardTabDto[]> {
-    return this.tabs.order(u.id, boardId, body);
+  @Put('spaces/:id/statuses/order')
+  order(@CurrentUser() u: AuthUser, @Id() spaceId: string, @Body({ schema: orderStatusesSchema }) body: OrderStatusesInput): Promise<SpaceStatusDto[]> {
+    return this.statuses.order(u.id, spaceId, body);
+  }
+
+  /** Adds the statuses a board does not have to the boards of the space; `dryRun` only counts. */
+  @HttpCode(200)
+  @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
+  @Post('spaces/:id/statuses/apply')
+  apply(@CurrentUser() u: AuthUser, @Id() spaceId: string, @Body({ schema: applyStatusesSchema }) body: ApplyStatusesInput): Promise<ApplyStatusesResultDto> {
+    return this.statuses.apply(u.id, spaceId, body.dryRun);
   }
 
   @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
-  @Patch('board-tabs/:id')
-  update(@CurrentUser() u: AuthUser, @Id() id: string, @Body({ schema: updateBoardTabSchema }) body: UpdateBoardTabInput): Promise<BoardTabDto> {
-    return this.tabs.update(u.id, id, body);
+  @Patch('statuses/:id')
+  update(@CurrentUser() u: AuthUser, @Id() id: string, @Body({ schema: updateStatusSchema }) body: UpdateStatusInput): Promise<SpaceStatusDto> {
+    return this.statuses.update(u.id, id, body);
   }
 
   @HttpCode(204)
   @Authz({ scope: 'board', needs: ['MANAGE_BOARDS'] })
-  @Delete('board-tabs/:id')
+  @Delete('statuses/:id')
   async remove(@CurrentUser() u: AuthUser, @Id() id: string): Promise<void> {
-    await this.tabs.remove(u.id, id);
+    await this.statuses.remove(u.id, id);
   }
 }
 

@@ -26,14 +26,15 @@ export class App {
       if (locale) lang.set(locale);
     });
 
-    // The desktop shell's native menu (File › New page, Search) asks the web app to do things it can do itself.
+    // New versions are downloaded in the background and switched to when nothing would be lost.
+    const updates = inject(AppUpdates);
+
+    // The desktop shell's native menu (File › New page, Search, Help › Check for updates) and tray ask the web app to do things it can do itself.
     const router = inject(Router);
     inject(Platform).desktop?.onMenuCommand((command) => {
       if (command === 'new-page') void router.navigate(['/app'], { queryParams: { new: 'page' }, onSameUrlNavigation: 'reload' });
       else if (command === 'search') void router.navigate(['/app/search']);
+      else if (command === 'check-updates') void updates.checkDesktop();
     });
-
-    // New versions are downloaded in the background and switched to when nothing would be lost.
-    inject(AppUpdates);
   }
 }

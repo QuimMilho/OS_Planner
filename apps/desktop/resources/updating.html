@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>OS_Planner</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:" />
+    <style>
+      :root { color-scheme: light dark; --accent: #3b5bdb; }
+      body { margin: 0; height: 100vh; display: grid; place-items: center; font-family: system-ui, "Segoe UI", sans-serif; background: Canvas; color: CanvasText; overflow: hidden; -webkit-app-region: drag; }
+      main { text-align: center; padding: 16px; }
+      img { width: 56px; height: 56px; margin-bottom: 12px; }
+      p { margin: 0 0 14px; font-size: 16px; }
+      .bar { width: 160px; height: 4px; margin: 0 auto; border-radius: 2px; background: color-mix(in srgb, CanvasText 15%, transparent); overflow: hidden; }
+      .bar::after { content: ""; display: block; width: 40%; height: 100%; background: var(--accent); animation: slide 1.2s ease-in-out infinite; }
+      @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { .bar::after { animation: none; width: 100%; } }
+    </style>
+  </head>
+  <body>
+    <main role="status">
+      <img src="icon.png" alt="" />
+      <p id="text">Updating…</p>
+      <div class="bar" aria-hidden="true"></div>
+    </main>
+    <script>
+      // The text comes from the shell (it knows the system language): ?text=…
+      const text = new URLSearchParams(location.search).get('text');
+      if (text) document.getElementById('text').textContent = text.slice(0, 60);
+    </script>
+  </body>
+</html>

@@ -245,8 +245,8 @@ interface World {
   comment: string;
   attachment: string;
   label: string;
-  /** A tab of the board (its label is `label`). */
-  tab: string;
+  /** A default status of the team space (phase 26). */
+  status: string;
   event: string;
   invite: { id: string; token: string };
   overwrite: string;
@@ -392,11 +392,10 @@ const make = {
     );
     return id;
   },
-  /** A tab on a label of its own (a label can have one tab per board). */
-  tab: async () => {
-    const label = await make.label();
+  /** A default status of the team space. */
+  status: async () => {
     const id = uuid();
-    await ok(await as(people.owner).post(`/api/boards/${w.board}/tabs`, { id, labelId: label }), 'tab');
+    await ok(await as(people.owner).post(`/api/spaces/${w.team.spaceId}/statuses`, { id, name: `s${Date.now() % 1e6}` }), 'status');
     return id;
   },
   task: async () => {
@@ -793,7 +792,7 @@ async function buildWorld(): Promise<World> {
   w.columns = { todo: col('todo'), doing: col('doing'), done: col('done') };
   w.task = await make.task();
   w.label = await make.label();
-  w.tab = await make.tab();
+  w.status = await make.status();
   // people and labels are changed on a task of its own: an assignee counts as one of a task's own people
   w.task2 = await make.task();
   await ok(
@@ -886,8 +885,8 @@ function defaultParam(route: RouteInfo, name: string, prev: string): string {
         return w.columns.doing;
       case 'labels':
         return w.label;
-      case 'board-tabs':
-        return w.tab;
+      case 'statuses':
+        return w.status;
       case 'tasks':
         return w.task;
       case 'comments':
@@ -1257,10 +1256,21 @@ function cases(): Record<string, Case> {
     'PATCH /api/labels/:id': { call: () => ({ body: { description: 'Edited' } }) },
     'DELETE /api/labels/:id': freshId(make.label),
     'POST /api/spaces/:id/labels/group': { call: () => ({ body: { dryRun: true } }) },
-    'POST /api/boards/:id/tabs': { call: async () => ({ body: { id: uuid(), labelId: await make.label() } }) },
-    'PATCH /api/board-tabs/:id': { call: () => ({ body: { position: pos() } }) },
-    'DELETE /api/board-tabs/:id': freshId(make.tab),
-    'PUT /api/boards/:id/tabs/order': { own: 'labels-tabs.test (the order of the whole list)' },
+    'PUT /api/boards/:id/columns/order': {
+      call: () => ({ body: { ids: [w.columns.todo, w.columns.doing, w.columns.done] } }),
+      alsoOk: [422],
+      why: 'the body must list every live column of the board; a person who may order gets 200 or 422 (label-columns.test covers the order itself)',
+    },
+    'GET /api/spaces/:id/statuses': {},
+    'POST /api/spaces/:id/statuses': { call: () => ({ body: { id: uuid(), name: `s${Date.now() % 1e6}` } }) },
+    'PUT /api/spaces/:id/statuses/order': {
+      call: () => ({ body: { ids: [w.status] } }),
+      alsoOk: [422],
+      why: 'the body must list every live status of the space; a person who may order gets 200 or 422 (label-columns.test covers the order itself)',
+    },
+    'POST /api/spaces/:id/statuses/apply': { call: () => ({ body: { dryRun: true } }) },
+    'PATCH /api/statuses/:id': { call: () => ({ body: { name: 'Renamed' } }) },
+    'DELETE /api/statuses/:id': freshId(make.status),
     'POST /api/boards/:id/tasks': {
       call: () => ({
         body: { id: uuid(), columnId: w.columns.todo, position: pos(), title: 'New' },

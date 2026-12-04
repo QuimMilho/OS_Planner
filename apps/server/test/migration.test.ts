@@ -14,7 +14,7 @@ const folders = readdirSync(MIGRATIONS)
   .filter((d) => /^\d{14}_/.test(d))
   .sort();
 const upTo = (name: string) => folders.slice(0, folders.findIndex((d) => d.endsWith(name)) + 1);
-const only = (name: string) => folders.filter((d) => d.endsWith(name));
+const only = (name: string) => folders.filter((d) => d.replace(/^[0-9]+_/, '') === name);
 
 let conn: mariadb.Connection;
 let savedUrl: string | undefined;
@@ -632,6 +632,49 @@ describe('migrating a database that holds data from before', () => {
     await conn.query('DELETE FROM `MfaFactor` WHERE userId = ?', [alice.id]);
   });
 
+  it('phase 26: the label tabs are dropped (boards, columns and labels stay), columns can link to a label, and a space gets default statuses', async () => {
+    const count = async (table: string) => Number((await rows<{ n: bigint }>(`SELECT COUNT(*) AS n FROM \`${table}\``))[0]!.n);
+    const [space] = await rows<{ id: string }>('SELECT id FROM `Space` WHERE userId = ?', [alice.id]);
+    const board = randomUUID();
+    const column = randomUUID();
+    const label = randomUUID();
+    const label2 = randomUUID();
+    await conn.query("INSERT INTO `Label` (id, spaceId, name, color, seq) VALUES (?, ?, 'qa', '#112233', 1), (?, ?, 'ready', '#112233', 1)", [label, space!.id, label2, space!.id]);
+    await conn.query("INSERT INTO `Board` (id, spaceId, name, position, seq, updatedAt) VALUES (?, ?, 'B', 'a0', 1, NOW(3))", [board, space!.id]);
+    await conn.query("INSERT INTO `BoardColumn` (id, boardId, spaceId, name, position, seq) VALUES (?, ?, ?, 'Todo', 'a0', 1)", [column, board, space!.id]);
+    await conn.query("INSERT INTO `BoardTab` (id, boardId, spaceId, labelId, position, seq) VALUES (?, ?, ?, ?, 'a0', 1)", [randomUUID(), board, space!.id, label]);
+    expect(await count('BoardTab')).toBe(1);
+
+    // the tabs are dropped, not converted: nothing else changes
+    await apply(only('drop_board_tabs'));
+    expect(await rows("SHOW TABLES LIKE 'BoardTab'")).toEqual([]);
+    expect(await count('Board')).toBe(1);
+    expect(await count('BoardColumn')).toBe(1);
+
+    // a column can link to a label; existing columns are plain; the label going away unlinks, the board going away takes the column
+    await apply(only('column_label'));
+    expect((await rows<{ labelId: string | null }>('SELECT labelId FROM `BoardColumn` WHERE id = ?', [column]))[0]).toEqual({ labelId: null });
+    await conn.query('UPDATE `BoardColumn` SET labelId = ? WHERE id = ?', [label, column]);
+    await expect(conn.query('UPDATE `BoardColumn` SET labelId = ? WHERE id = ?', [randomUUID(), column])).rejects.toThrow(); // the label must exist
+    await conn.query('DELETE FROM `Label` WHERE id = ?', [label]);
+    expect((await rows<{ labelId: string | null }>('SELECT labelId FROM `BoardColumn` WHERE id = ?', [column]))[0]).toEqual({ labelId: null });
+    expect(await count('BoardColumn')).toBe(1);
+
+    // default statuses of a space: start empty, go with their space, lose the label link when the label is deleted
+    expect(await rows("SHOW TABLES LIKE 'SpaceStatus'")).toEqual([]);
+    await apply(only('space_statuses'));
+    expect(await count('SpaceStatus')).toBe(0);
+    const status = randomUUID();
+    await conn.query("INSERT INTO `SpaceStatus` (id, spaceId, name, labelId, position, seq) VALUES (?, ?, 'QA', ?, 'a0', 1)", [status, space!.id, label2]);
+    expect((await rows<{ kind: string }>('SELECT kind FROM `SpaceStatus` WHERE id = ?', [status]))[0]).toEqual({ kind: 'custom' });
+    await conn.query('DELETE FROM `Label` WHERE id = ?', [label2]);
+    expect((await rows<{ labelId: string | null }>('SELECT labelId FROM `SpaceStatus` WHERE id = ?', [status]))[0]).toEqual({ labelId: null });
+    await conn.query('DELETE FROM `Board` WHERE id = ?', [board]);
+    expect(await count('BoardColumn')).toBe(0);
+    await conn.query('DELETE FROM `SpaceStatus` WHERE id = ?', [status]);
+    expect(await count('SpaceStatus')).toBe(0);
+  });
+
   it('upgrading from the single-user release: sync returns the same data through per-space cursors, and writing goes on', async () => {
     const url = new URL(savedUrl!);
     url.pathname = `/${DB}`;
@@ -686,8 +729,8 @@ describe('migrating a database that holds data from before', () => {
         columns: [],
         tasks: [],
         labels: [],
-        // phase 19: and the shared tabs of the boards
-        tabs: [],
+        // phase 26: and the default statuses of the space
+        statuses: [],
         // phase 13: and so are the events the person may see (none here)
         events: [],
       });

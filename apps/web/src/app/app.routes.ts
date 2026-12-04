@@ -23,6 +23,8 @@ export const routes: Routes = [
       { path: '', title: 'OS_Planner', loadComponent: () => import('./features/shell/home').then((m) => m.Home) },
       { path: 'p/:id', title: 'OS_Planner', loadComponent: () => import('./features/editor/editor-page').then((m) => m.EditorPage) },
       { path: 't/:teamId/settings', title: 'OS_Planner', loadComponent: () => import('./features/team/settings-pages').then((m) => m.TeamSettingsPage) },
+      { path: 't/:teamId/labels', title: 'OS_Planner', loadComponent: () => import('./features/team/space-board-settings-page').then((m) => m.SpaceBoardSettingsPage) },
+      { path: 't/:teamId/p/:projectId/labels', title: 'OS_Planner', loadComponent: () => import('./features/team/space-board-settings-page').then((m) => m.SpaceBoardSettingsPage) },
       { path: 't/:teamId/p/:projectId/settings', title: 'OS_Planner', loadComponent: () => import('./features/team/settings-pages').then((m) => m.ProjectSettingsPage) },
       { path: 't/:teamId', title: 'OS_Planner', loadComponent: () => import('./features/team/team-page').then((m) => m.TeamPage) },
       { path: 't/:teamId/p/:projectId', title: 'OS_Planner', loadComponent: () => import('./features/team/team-page').then((m) => m.TeamPage) },

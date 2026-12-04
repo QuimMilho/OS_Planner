@@ -461,6 +461,7 @@ model Space {
   boards     Board[]
   labels     Label[]
   events     Event[]
+  statuses   SpaceStatus[]
 }
 
 /// A "guild": members, projects and a space of its own. Created by an instance admin.
@@ -1048,7 +1049,6 @@ model Board {
   space   Space         @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   columns BoardColumn[]
   tasks   Task[]
-  tabs    BoardTab[]
 
   @@index([spaceId, seq])
 }
@@ -1065,13 +1065,39 @@ model BoardColumn {
   /// "todo" | "doing" | "done" | "custom": tasks in a "done" column are complete.
   kind      String    @default("custom") @db.VarChar(8)
   color     String?   @db.VarChar(7)
+  /// Phase 26: the label this column is linked to (a card is in the column exactly while it wears the label).
+  labelId   String?   @db.Char(36)
   seq       BigInt
   deletedAt DateTime?
 
-  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  board Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  label Label? @relation(fields: [labelId], references: [id], onDelete: SetNull)
 
   @@index([boardId])
+  @@index([labelId])
   @@index([spaceId, seq])
+}
+
+/// A default column of a team or project space (phase 26): new boards of the space start with the live ones, in order.
+model SpaceStatus {
+  id        String    @id @db.Char(36)
+  spaceId   String    @db.Char(36)
+  name      String    @db.VarChar(80)
+  /// "todo" | "doing" | "done" | "custom"
+  kind      String    @default("custom") @db.VarChar(8)
+  color     String?   @db.VarChar(7)
+  labelId   String?   @db.Char(36)
+  wipLimit  Int?
+  /// Fractional-index key among the space statuses (sort in application code, never ORDER BY).
+  position  String    @db.VarChar(64)
+  seq       BigInt
+  deletedAt DateTime?
+
+  space Space  @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  label Label? @relation(fields: [labelId], references: [id], onDelete: SetNull)
+
+  @@index([spaceId, seq])
+  @@index([labelId])
 }
 
 /// A task, or (with parentTaskId) a subtask. A deleted task is a tombstone until it is purged.
@@ -1151,29 +1177,11 @@ model Label {
   parent   Label?      @relation("LabelChildren", fields: [parentId], references: [id], onDelete: Cascade)
   children Label[]     @relation("LabelChildren")
   tasks    TaskLabel[]
-  tabs     BoardTab[]
+  columns  BoardColumn[]
+  statuses SpaceStatus[]
 
   @@index([spaceId, seq])
   @@index([parentId])
-}
-
-/// A shared tab of a board: a saved label filter (phase 19). The label may belong to a space above the board's.
-model BoardTab {
-  id        String    @id @db.Char(36)
-  boardId   String    @db.Char(36)
-  /// Same as the board space (every row carries it so sync can filter without a join).
-  spaceId   String    @db.Char(36)
-  labelId   String    @db.Char(36)
-  position  String    @db.VarChar(64)
-  seq       BigInt
-  deletedAt DateTime?
-
-  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
-  label Label @relation(fields: [labelId], references: [id], onDelete: Cascade)
-
-  @@index([boardId])
-  @@index([labelId])
-  @@index([spaceId, seq])
 }
 
 model TaskLabel {

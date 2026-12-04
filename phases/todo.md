@@ -104,10 +104,10 @@ Tick a phase only when its **Definition of done** (see [overview.md](overview.md
 Added 2026-11-28 (after the first production deployment): fixes and extras requested by the project owner.
 
 - [x] **Phase 18**: [Navigation and channel-ordering fixes](phase-18.md)
-  - [ ] the rail lights one item only: Home is no longer selected on DMs or Discovery (`NavContext.section`, `aria-current`)
-  - [ ] voice channels can be dragged (with the people under them); drop positions are exact (also with voice off)
-  - [ ] categories can be reordered
-  - [ ] tests: web e2e (rail, drag voice, drag category), server reorder with a voice channel and a category
+  - [x] the rail lights one item only: Home is no longer selected on DMs or Discovery (`NavContext.section`, `aria-current`)
+  - [x] voice channels can be dragged (with the people under them); drop positions are exact (also with voice off)
+  - [x] categories can be reordered
+  - [x] tests: web e2e (rail, drag voice, drag category), server reorder with a voice channel and a category
 - [x] **Phase 19**: [Board label tabs and exclusive sub-labels](phase-19.md)
   - [x] sub-labels (`sprint:01` under `sprint`): one level, child in the parent's space, exclusive per family, two-part chip
   - [x] shared board tabs from labels, sub-tabs (All, each child, None), address and device memory, Board and List views
@@ -115,10 +115,10 @@ Added 2026-11-28 (after the first production deployment): fixes and extras reque
   - [x] offline: label sets normalized (never rejected), sorted in the merge, tabs synced (Dexie v10)
   - [x] tests: shared, server (+ two migrations), web e2e
 - [ ] **Phase 20**: [Voice sound effects](phase-20.md)
-  - [ ] CC0 sound files (join, leave, stream start/stop, mute, moderation, connection) + `CREDITS.md`: **missing**, the nine files named in `voice-sounds.ts` still have to be added to `apps/web/public/sounds/` (`node scripts/check-bundle.mjs` lists what is missing); the lazy service-worker group is done
+  - [x] CC0 sound files (join, leave, stream start/stop, mute, moderation, connection) + `CREDITS.md` (Kenney Interface Sounds, nine mp3 files in `apps/web/public/sounds/`; chosen by name and length, judge them in the manual check); the lazy service-worker group
   - [x] per-device settings: volume, a switch per group, preview; respects speaker and deafen
   - [x] no double join sound on reconnect or move (in the code; proved by the media-server e2e below)
-  - [ ] tests: unit (gate, stored settings) and the Settings e2e pass; the three real-media e2e (`voice sounds` in `voice.e2e.mjs`) are written but were **not run** (`docker start` of the LiveKit container hung); bundle check passes except for the missing files
+  - [x] tests: unit (gate, stored settings), the Settings e2e and the three real-media e2e (`voice sounds` in `voice.e2e.mjs`, run 2026-12-04 with the LiveKit container: 3 of 3 pass); bundle check passes
   - [ ] manual: headset and non-default speaker
 - [x] **Phase 21**: [Camera backgrounds](phase-21.md)
   - [x] blur (light/strong), preset images, own images (on the device only)
@@ -136,23 +136,23 @@ Added 2026-11-28 (after the first production deployment): fixes and extras reque
 
 Added 2026-12-04: fixes and features requested by the project owner (planned, nothing built yet).
 
-- [ ] **Phase 23**: [Fixes: Move to… and links in task descriptions](phase-23.md)
-  - [ ] "Move to…" lists the folders of the item's own space (team, project, shared notebooks), the notebook row is a top-level target, an empty state replaces the blank list
-  - [ ] a link in a task description saves (the link mark's `title` attribute is accepted, attributes are type-checked)
-  - [ ] tests: shared (real editor link), web e2e (move in a team notebook, top level, link survives a reload)
-- [ ] **Phase 24**: [Desktop: updates on close/launch, Update button, tray](phase-24.md)
-  - [ ] update state machine; download quietly, install on quit or at the next launch (splash), no silent mid-session restart
-  - [ ] bridge `updates` and `closeAction`; green Update button next to the profile button; Check for updates in the menu, Settings and tray
-  - [ ] close asks once (Exit / Keep running in the background, remembered); tray icon with Open / Check for updates / Quit; hidden-app relaunch
-  - [ ] tests: desktop unit and e2e, web e2e with a stub bridge
+- [x] **Phase 23**: [Fixes: Move to… and links in task descriptions](phase-23.md)
+  - [x] "Move to…" lists the folders of the item's own space (team, project, shared notebooks), the notebook row is a top-level target, an empty state replaces the blank list
+  - [x] a link in a task description saves (the link mark's `title` attribute is accepted, attributes are type-checked)
+  - [x] tests: shared (real editor link), web e2e (move in a team notebook, top level, link survives a reload)
+- [x] **Phase 24**: [Desktop: updates on close/launch, Update button, tray](phase-24.md)
+  - [x] update state machine; download quietly, install on quit or at the next launch (splash), no silent mid-session restart
+  - [x] bridge `updates` and `closeAction`; green Update button next to the profile button; Check for updates in the menu, Settings and tray
+  - [x] close asks once (Exit / Keep running in the background, remembered); tray icon with Open / Check for updates / Quit; hidden-app relaunch
+  - [x] tests: desktop unit (12) and e2e (13), web e2e with a stub bridge (10), themes, i18n
   - [ ] manual: real installer-to-installer update on Windows; tray on Windows 11 and one Linux desktop
-- [ ] **Phase 25**: [Labels: custom colours and a Labels page](phase-25.md)
-  - [ ] colour field (presets, custom picker, hex, contrast warning)
-  - [ ] labels manager extracted from the dialog; Labels page per team and project with inherited labels and usage counts
-  - [ ] tests: web e2e, a11y
-- [ ] **Phase 26**: [Board columns: label columns, reordering, statuses per space](phase-26.md)
-  - [ ] remove the phase 19 tab system (migration, server, shared, web, tests, i18n)
-  - [ ] columns linked to a label (`reconcileLabelColumn` in every task writer, merge-safe); unlink when a label goes
-  - [ ] drag-reorder columns (`PUT boards/:id/columns/order`), add a column from a status or a label
-  - [ ] statuses per team/project (`SpaceStatus`), used by new boards, "Apply to existing boards"
-  - [ ] tests: shared, server (+ three migrations, authz), web e2e
+- [x] **Phase 25**: [Labels: custom colours and a Labels page](phase-25.md)
+  - [x] colour field (presets, custom picker, hex, contrast warning)
+  - [x] labels manager extracted from the dialog; Labels page per team and project with inherited labels and usage counts
+  - [x] tests: web unit, server, web e2e, a11y
+- [x] **Phase 26**: [Board columns: label columns, reordering, statuses per space](phase-26.md)
+  - [x] remove the phase 19 tab system (migration, server, shared, web, tests, i18n)
+  - [x] columns linked to a label (`reconcileLabelColumn` in every task writer, merge-safe); unlink when a label goes
+  - [x] drag-reorder columns (`PUT boards/:id/columns/order`), add a column from a status or a label
+  - [x] statuses per team/project (`SpaceStatus`), used by new boards, "Apply to existing boards"
+  - [x] tests: shared, server (+ three migrations, authz), web e2e

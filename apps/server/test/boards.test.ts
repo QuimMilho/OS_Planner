@@ -751,6 +751,17 @@ describe('the task', () => {
     const evil = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }] }] }] };
     expect((await patchTask(owner, task.id, { description: evil })).status).toBe(422);
     expect((await patchTask(owner, task.id, { description: taskDocFromText('First line\nSecond line') })).status).toBe(200);
+    // a link exactly as the editor's link mark writes it (null attributes included) is stored and returned
+    const url = 'https://example.com/a?b=1';
+    const withLink = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: url, marks: [{ type: 'link', attrs: { href: url, target: '_blank', rel: 'noopener noreferrer nofollow', class: null, title: null } }] }] },
+      ],
+    };
+    const linked = await patchTask(owner, task.id, { description: withLink });
+    expect(linked.status, JSON.stringify(linked.body)).toBe(200);
+    expect(linked.body.description).toEqual(withLink);
 
     // dates: an all-day task keeps its calendar day, and the end cannot come before the start
     const dates = await patchTask(owner, task.id, { allDay: true, startAt: '2026-06-01T15:30:00.000Z', dueAt: '2026-06-03T23:59:00.000Z', priority: 'high' });

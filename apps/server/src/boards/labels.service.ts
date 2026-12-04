@@ -2,6 +2,7 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import {
   BOARD_EVENTS,
   nextFieldSeq,
+  SPACE_STATUS_EVENTS,
   Permission,
   type CreateLabelInput,
   type FieldSeq,
@@ -17,7 +18,7 @@ import { PrismaService, type Tx } from '../prisma/prisma.service.js';
 import { PermissionService, chainIdsOf } from '../spaces/permission.service.js';
 import { idTaken, invalid, notFound } from '../tree/tree.error.js';
 import { BoardEvents } from './board-events.js';
-import { TASK_INCLUDE, toBoardTabDto, toLabelDto, toTaskDto } from './board-views.js';
+import { TASK_INCLUDE, toLabelDto, toTaskDto } from './board-views.js';
 import { TaskAccess } from './task-access.js';
 
 type Db = PrismaService | Tx;
@@ -30,7 +31,8 @@ const norm = (s: string): string => s.trim().normalize('NFD').replace(/\p{M}/gu,
  * its sub-projects (never the other way up). Deleting a label takes it off every task that wears it, in whichever space that task is.
  *
  * Phase 19: a label can have children (`sprint` → `sprint:01`). A child lives in its parent's space and follows its `inheritable`;
- * deleting a parent deletes its children; and when a label goes (or stops being inheritable) the board tabs that point at it go too.
+ * deleting a parent deletes its children; and when a label goes (or stops being inheritable) the columns and statuses linked to it
+ * (phase 26) are unlinked: the column and its cards stay.
  */
 @Injectable()
 export class LabelsService {
@@ -43,7 +45,7 @@ export class LabelsService {
   ) {}
 
   /** The spaces above this one (a project's parents, then its team), nearest first: where inheritable labels come from. */
-  private async ancestorSpaces(db: Db, spaceId: string): Promise<string[]> {
+  async ancestorSpaces(db: Db, spaceId: string): Promise<string[]> {
     const space = await db.space.findUnique({ where: { id: spaceId }, select: { kind: true, projectId: true } });
     if (space?.kind !== 'project' || !space.projectId) return [];
     const project = await db.project.findUnique({ where: { id: space.projectId }, select: { path: true, teamId: true } });
@@ -135,7 +137,7 @@ export class LabelsService {
       if (current.parentId && patch.name !== undefined && norm(patch.name) !== norm(current.name)) await this.assertFreeSibling(tx, current.parentId, patch.name, id);
       if (turnsOff && current.inheritable) {
         await this.detachFromOtherSpaces(tx, family, label.spaceId, spaces);
-        await this.dropTabs(tx, family, spaces, label.spaceId);
+        await this.unlinkColumns(tx, family, spaces, label.spaceId);
       }
       const row = await tx.label.update({
         where: { id },
@@ -160,7 +162,7 @@ export class LabelsService {
     });
   }
 
-  /** Deleting leaves a tombstone (so devices drop it), takes the label (and its children) off every task and removes the tabs on it. */
+  /** Deleting leaves a tombstone (so devices drop it), takes the label (and its children) off every task and unlinks the columns and statuses on it. */
   async remove(userId: string, id: string): Promise<void> {
     const label = await this.prisma.label.findUnique({ where: { id } });
     if (!label) throw notFound();
@@ -177,19 +179,21 @@ export class LabelsService {
       const own = await tx.taskLabel.findMany({ where: { labelId: { in: ids }, task: { spaceId: label.spaceId } }, select: { taskId: true } });
       if (own.length) await tx.task.updateMany({ where: { id: { in: [...new Set(own.map((o) => o.taskId))] } }, data: { seq } });
       await tx.taskLabel.deleteMany({ where: { labelId: { in: ids } } });
-      await this.dropTabs(tx, ids, spaces, null);
+      await this.unlinkColumns(tx, ids, spaces, null);
       await tx.label.updateMany({ where: { id: { in: ids }, deletedAt: null }, data: { deletedAt: new Date(), seq } });
       for (const gone of ids) this.events.emit(tx, BOARD_EVENTS.labelDeleted, { spaceId: label.spaceId, boardId: null, id: gone, payload: { id: gone } });
     });
   }
 
-  /** The spaces (other than the labels' own) of the tasks that wear one of the labels and of the tabs that point at one. */
+  /** The spaces (other than the labels' own) of the tasks that wear one of the labels and of the columns and statuses linked to one. */
   private async impactedSpaces(tx: Tx, labelIds: readonly string[], own: string): Promise<string[]> {
-    const [tasks, tabs] = await Promise.all([
-      tx.task.findMany({ where: { spaceId: { not: own }, labels: { some: { labelId: { in: [...labelIds] } } } }, select: { spaceId: true }, distinct: ['spaceId'] }),
-      tx.boardTab.findMany({ where: { spaceId: { not: own }, labelId: { in: [...labelIds] }, deletedAt: null }, select: { spaceId: true }, distinct: ['spaceId'] }),
+    const ids = [...labelIds];
+    const [tasks, columns, statuses] = await Promise.all([
+      tx.task.findMany({ where: { spaceId: { not: own }, labels: { some: { labelId: { in: ids } } } }, select: { spaceId: true }, distinct: ['spaceId'] }),
+      tx.boardColumn.findMany({ where: { spaceId: { not: own }, labelId: { in: ids } }, select: { spaceId: true }, distinct: ['spaceId'] }),
+      tx.spaceStatus.findMany({ where: { spaceId: { not: own }, labelId: { in: ids } }, select: { spaceId: true }, distinct: ['spaceId'] }),
     ]);
-    return [...new Set([...tasks, ...tabs].map((r) => r.spaceId))];
+    return [...new Set([...tasks, ...columns, ...statuses].map((r) => r.spaceId))];
   }
 
   /** Takes the next sequence number of every space involved, always in the same order so two writers cannot deadlock. */
@@ -212,17 +216,23 @@ export class LabelsService {
   }
 
   /**
-   * Tombstones the tabs that point at the labels (they can be in other spaces: the caller locked them). `onlyOutside` keeps the ones
-   * in that space (a label that stops being inheritable is still fine for its own boards).
+   * Unlinks the columns and statuses that point at the labels (they can be in other spaces: the caller locked them). The column and
+   * its cards stay, the column just becomes a plain one. `onlyOutside` keeps the ones in that space (a label that stops being
+   * inheritable is still fine for its own boards).
    */
-  private async dropTabs(tx: Tx, labelIds: readonly string[], seqs: ReadonlyMap<string, bigint>, onlyOutside: string | null): Promise<void> {
+  private async unlinkColumns(tx: Tx, labelIds: readonly string[], seqs: ReadonlyMap<string, bigint>, onlyOutside: string | null): Promise<void> {
+    const ids = [...labelIds];
     for (const [spaceId, seq] of seqs) {
       if (onlyOutside && spaceId === onlyOutside) continue;
-      const tabs = await tx.boardTab.findMany({ where: { spaceId, labelId: { in: [...labelIds] }, deletedAt: null } });
-      if (!tabs.length) continue;
-      await tx.boardTab.updateMany({ where: { id: { in: tabs.map((t) => t.id) } }, data: { deletedAt: new Date(), seq } });
-      for (const t of tabs) {
-        this.events.emit(tx, BOARD_EVENTS.tabDeleted, { spaceId, boardId: t.boardId, id: t.id, payload: { ...toBoardTabDto(t), deletedAt: new Date().toISOString(), seq: Number(seq) } });
+      const columns = await tx.boardColumn.findMany({ where: { spaceId, labelId: { in: ids } }, select: { id: true, boardId: true } });
+      if (columns.length) {
+        await tx.boardColumn.updateMany({ where: { id: { in: columns.map((c) => c.id) } }, data: { labelId: null, seq } });
+        for (const boardId of new Set(columns.map((c) => c.boardId))) await this.events.announceBoard(tx, boardId);
+      }
+      const statuses = await tx.spaceStatus.findMany({ where: { spaceId, labelId: { in: ids } }, select: { id: true } });
+      if (statuses.length) {
+        await tx.spaceStatus.updateMany({ where: { id: { in: statuses.map((st) => st.id) } }, data: { labelId: null, seq } });
+        for (const st of statuses) this.events.emitStatus(tx, SPACE_STATUS_EVENTS.updated, spaceId, st.id);
       }
     }
   }
@@ -260,7 +270,7 @@ export class LabelsService {
           // A child that stops being inheritable leaves the tasks of the projects below.
           if (m.label.inheritable && !parent.inheritable) {
             await this.detachFromOtherSpaces(tx, [moved.id], spaceId, spaces);
-            await this.dropTabs(tx, [moved.id], spaces, spaceId);
+            await this.unlinkColumns(tx, [moved.id], spaces, spaceId);
           }
         }
       }

@@ -97,10 +97,13 @@ export const BOARD_EVENTS = {
   labelCreated: 'label.created',
   labelUpdated: 'label.updated',
   labelDeleted: 'label.deleted',
-  /** Phase 19: the tabs of a board (room `board:<id>` gets the row, `space:<id>` only the ids). */
-  tabCreated: 'board.tab.created',
-  tabUpdated: 'board.tab.updated',
-  tabDeleted: 'board.tab.deleted',
+} as const;
+
+/** Phase 26: the default statuses of a space. Sent to the room `space:<id>` with just `{spaceId, id}` (the row is fetched or synced). */
+export const SPACE_STATUS_EVENTS = {
+  created: 'space.status.created',
+  updated: 'space.status.updated',
+  deleted: 'space.status.deleted',
 } as const;
 
 /**

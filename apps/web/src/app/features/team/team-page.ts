@@ -48,7 +48,19 @@ type View = 'loading' | 'ready' | 'missing';
                     <mat-icon>lock_person</mat-icon>{{ 'project.permissions' | transloco }}
                   </a>
                 }
+                <a mat-stroked-button [routerLink]="['/app/t', t.id, 'p', pr.id, 'labels']" data-action="labels-page">
+                  <mat-icon>label</mat-icon>{{ 'label.title' | transloco }}
+                </a>
+                <a mat-stroked-button [routerLink]="['/app/t', t.id, 'p', pr.id, 'labels']" [queryParams]="{ show: 'statuses' }" data-action="statuses-page">
+                  <mat-icon>view_kanban</mat-icon>{{ 'status.tab' | transloco }}
+                </a>
               } @else {
+                <a mat-stroked-button [routerLink]="['/app/t', t.id, 'labels']" data-action="labels-page">
+                  <mat-icon>label</mat-icon>{{ 'label.title' | transloco }}
+                </a>
+                <a mat-stroked-button [routerLink]="['/app/t', t.id, 'labels']" [queryParams]="{ show: 'statuses' }" data-action="statuses-page">
+                  <mat-icon>view_kanban</mat-icon>{{ 'status.tab' | transloco }}
+                </a>
                 <a mat-stroked-button [routerLink]="['/app/t', t.id, 'settings']" data-action="team-settings">
                   <mat-icon>settings</mat-icon>{{ 'team.settings' | transloco }}
                 </a>

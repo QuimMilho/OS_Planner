@@ -4,10 +4,11 @@ import { NotificationsModule } from '../notifications/notifications.module.js';
 import { RoomAuthorizer } from '../realtime/room-authorizer.js';
 import { PermissionService } from '../spaces/permission.service.js';
 import { BoardEvents } from './board-events.js';
-import { BoardTabsService } from './board-tabs.service.js';
-import { BoardsController, BoardTabsController, LabelsController, TasksController } from './boards.controller.js';
+import { BoardsController, LabelsController, StatusesController, TasksController } from './boards.controller.js';
 import { BoardsMaintenance } from './boards.maintenance.js';
 import { BoardsService } from './boards.service.js';
+import { ColumnLabelsService } from './column-labels.service.js';
+import { StatusesService } from './statuses.service.js';
 import { LabelsService } from './labels.service.js';
 import { TaskAccess } from './task-access.js';
 import { TaskAttachmentsService } from './task-attachments.service.js';
@@ -18,8 +19,8 @@ import { TasksService } from './tasks.service.js';
 /** Boards, columns, tasks, labels, comments and files on tasks. Sync (tree module) calls into TasksService for offline operations. */
 @Module({
   imports: [MulterConfig, NotificationsModule],
-  controllers: [BoardsController, BoardTabsController, LabelsController, TasksController],
-  providers: [BoardEvents, TaskAccess, LabelsService, BoardTabsService, BoardsService, TasksService, TaskCommentsService, TaskAttachmentsService, TaskViewsService, BoardsMaintenance],
+  controllers: [BoardsController, LabelsController, StatusesController, TasksController],
+  providers: [BoardEvents, TaskAccess, LabelsService, ColumnLabelsService, StatusesService, BoardsService, TasksService, TaskCommentsService, TaskAttachmentsService, TaskViewsService, BoardsMaintenance],
   exports: [BoardsService, TasksService, LabelsService, TaskAccess],
 })
 export class BoardsModule implements OnModuleInit {

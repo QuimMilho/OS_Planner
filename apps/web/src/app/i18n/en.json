@@ -3,6 +3,34 @@
     "updated": "OS_Planner was updated.",
     "desktopUpdated": "OS_Planner desktop was updated to {{version}}."
   },
+  "desktop": {
+    "card": {
+      "title": "Desktop app",
+      "version": "Version {{version}}",
+      "note": "Updates download in the background and install when you close the app or start it again, or when you press Update."
+    },
+    "update": {
+      "button": "Update to {{version}} and restart",
+      "ready": "OS_Planner {{version}} is ready. Restart to install it.",
+      "restart": "Restart",
+      "check": "Check for updates",
+      "checking": "Checking for updates…",
+      "downloading": "Downloading the update… {{percent}} %",
+      "upToDate": "OS_Planner is up to date.",
+      "error": "Could not check for updates. Try again later.",
+      "unsupported": "Updates are installed from the downloads page for this kind of install.",
+      "idle": "Updates are checked automatically.",
+      "restartBusyTitle": "Restart to update?",
+      "restartBusy": "A call, an open dialog or unsaved work will be interrupted. Restart anyway?"
+    },
+    "close": {
+      "label": "When I close the window",
+      "ask": "Ask me",
+      "exit": "Exit",
+      "background": "Keep running in the background",
+      "needsTray": "Keeping the app running needs a system tray (notification area), which this desktop does not have."
+    }
+  },
   "common": {
     "ok": "OK",
     "cancel": "Cancel",
@@ -41,6 +69,9 @@
     "newPage": "New page",
     "defaultCategory": "General",
     "moveTo": "Move to…",
+    "moveNothing": "There is nowhere else to move this.",
+    "moveTopLevel": "Top level",
+    "moveNoAccess": "You cannot edit pages in this notebook.",
     "moveUp": "Move up",
     "moveDown": "Move down",
     "toggle": "Expand or collapse",
@@ -1387,7 +1418,24 @@
       "status": "Status",
       "priority": "Priority",
       "due": "Due",
-      "assignee": "Assigned to"
+      "assignee": "Assigned to",
+      "drag": "Move the column {{name}} (Alt+arrow keys move it one place)",
+      "menu": "Options of the column {{name}}",
+      "add": "Add column",
+      "addStatus": "New status",
+      "addFromLabel": "From a label",
+      "moveLeft": "Move left",
+      "moveRight": "Move right",
+      "edit": "Edit column",
+      "unlink": "Unlink from its label",
+      "details": "Colour, label and details",
+      "colour": "Colour",
+      "link": "Linked label",
+      "noLabel": "No label (a plain column)",
+      "linkHint": "A card is in a linked column exactly while it has the label: moving it into the column adds the label, taking the label off moves it out.",
+      "linkedTo": "Linked to the label {{label}}",
+      "pickLabel": "Pick the label the new column is linked to.",
+      "noFreeLabels": "Every label already has a column, or there are no labels yet."
     },
     "err": {
       "offline": "You are offline. Try again when you are connected.",
@@ -1414,26 +1462,13 @@
       "error": "Something went wrong. Try again.",
       "label_depth": "A sub-label cannot have sub-labels of its own.",
       "label_exists": "That family already has a label with that name.",
-      "tab_limit_reached": "A board cannot have more tabs.",
-      "tab_exists": "That label already has a tab on this board."
+      "column_label_exists": "Another column of this board is already linked to that label.",
+      "status_label_exists": "Another status is already linked to that label.",
+      "status_limit_reached": "A team or project cannot have more statuses."
     },
     "groupFamily": "Label family",
     "family": "Family",
-    "familyNone": "No label of the family",
-    "tabs": {
-      "aria": "Board tabs",
-      "subAria": "Sub-tabs",
-      "all": "All",
-      "none": "None",
-      "add": "Add tab",
-      "addTitle": "Add a tab",
-      "pick": "Pick the label the tab filters by.",
-      "remove": "Remove tab",
-      "moveLeft": "Move left",
-      "moveRight": "Move right",
-      "menu": "Tab options",
-      "empty": "Every label already has a tab, or there are no labels yet."
-    }
+    "familyNone": "No label of the family"
   },
   "column": {
     "title": "Columns",
@@ -1538,8 +1573,8 @@
     "inherited": "From above",
     "inheritable": "Also for projects below",
     "deleteTitle": "Delete label",
-    "deleteMessage": "Remove “{{name}}” from every task?",
-    "deleteParentMessage": "Remove “{{name}}” and its {{children}} sub-labels from {{tasks}} tasks and {{tabs}} board tabs?",
+    "deleteMessage": "Remove “{{name}}” from every task? A column or status linked to it becomes plain.",
+    "deleteParentMessage": "Remove “{{name}}” and its {{children}} sub-labels from {{tasks}} tasks? Columns and statuses linked to them become plain.",
     "sub": {
       "add": "Add sub-label",
       "replaces": "replaces {{name}}",
@@ -1554,7 +1589,9 @@
       "confirm": "This creates {{parents}} parent labels and moves {{children}} labels under them. {{tasks}} tasks that hold several labels of one family keep the last one and lose {{detached}} others.",
       "run": "Group",
       "done": "Grouped {{children}} labels under {{parents}} new parents."
-    }
+    },
+    "colour": "Colour",
+    "description": "Description (optional)"
   },
   "myTasks": {
     "title": "My tasks",
@@ -1586,7 +1623,9 @@
     "attachment_added": "attached {{name}}",
     "attachment_removed": "removed {{name}}",
     "deleted": "deleted the task",
-    "restored": "restored the task"
+    "restored": "restored the task",
+    "labeledViaColumn": "added the label {{name}} by moving it into a column",
+    "unlabeledViaColumn": "removed the label {{name}} by moving it out of its column"
   },
   "calendar": {
     "title": "Calendar",
@@ -2163,6 +2202,51 @@
         "mint": "Mint",
         "wall": "Plain wall"
       }
+    }
+  },
+  "color": {
+    "preset": "Colour",
+    "none": "No colour",
+    "custom": "Custom colour",
+    "hex": "Colour as #rrggbb",
+    "hexInvalid": "Use a colour like #3b82f6.",
+    "lowContrast": {
+      "light": "This colour is hard to see on a light card (less than 3:1). You can still use it.",
+      "dark": "This colour is hard to see on a dark card (less than 3:1). You can still use it."
+    }
+  },
+  "status": {
+    "pageTitle": "Board settings",
+    "tab": "Statuses",
+    "hint": "The columns new boards start with. A board keeps its own columns afterwards: changing the statuses never changes a board by itself.",
+    "inherited": "This space has no statuses of its own, so new boards use the ones of {{from}}.",
+    "none": "No statuses yet: new boards start with To do, Doing and Done.",
+    "add": "Add status",
+    "applyTitle": "Apply to existing boards",
+    "applyHint": "Adds the statuses a board is missing (matched by name, ignoring case and accents). Nothing is removed or renamed.",
+    "apply": "Apply to existing boards",
+    "noAccess": "You can see the statuses but not change them.",
+    "deleteTitle": "Delete the status",
+    "deleteMessage": "Delete the status “{{name}}”? Boards that already have it keep their column.",
+    "applyNothing": "Every board already has these statuses.",
+    "applySkippedOnly": "Nothing to add: {{skipped}} boards are left alone because they would get too many columns.",
+    "applyConfirmTitle": "Apply the statuses",
+    "applyConfirm": "This adds {{columnsAdded}} columns to {{boards}} boards ({{skipped}} left alone for having too many columns). Continue?",
+    "applyDone": "Added {{columnsAdded}} columns to {{boards}} boards."
+  },
+  "labels": {
+    "page": {
+      "tab": "Labels",
+      "breadcrumb": "Where this page is",
+      "readOnly": "You can see these labels but not change them.",
+      "search": "Search labels",
+      "noMatch": "No label matches.",
+      "usage": "{{n}} tasks",
+      "usageTitle": "Tasks on this device that carry the label",
+      "manage": "Manage labels",
+      "inherited": "Inherited labels",
+      "inheritedFrom": "From {{name}}",
+      "noInherited": "Nothing is inherited here: the spaces above have no labels marked for projects below."
     }
   }
 }

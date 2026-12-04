@@ -3,8 +3,9 @@ import { MatDialog } from '@angular/material/dialog';
 import { NavigationEnd, Router } from '@angular/router';
 import { SwUpdate, type VersionEvent } from '@angular/service-worker';
 import { filter } from 'rxjs';
+import { Dialogs } from '../shared/dialogs';
 import { Notify } from './notify';
-import { Platform } from './platform';
+import { Platform, type DesktopUpdateState } from './platform';
 
 const CHECK_EVERY_MS = 30 * 60_000;
 const TICK_MS = 30_000;
@@ -22,7 +23,9 @@ const FLAG = 'os_planner.updated';
  * window is out of sight, or after a long pause, and never during a call, with a dialog open, or with unsaved work.
  * Pages that hold unsaved state register with `hold()` / `holdWhile()`.
  *
- * Inside the desktop app the same service also tells the shell when it is busy, so the shell's own (restarting) update waits too.
+ * Inside the desktop app the same service also tells the shell when it is busy, so the shell's own (restarting) update waits too,
+ * and it shows the shell's update state: the shell downloads quietly and installs when the app quits or starts, and a green
+ * Update button (`desktopReady`) restarts into a downloaded update on demand.
  */
 @Injectable({ providedIn: 'root' })
 export class AppUpdates {
@@ -31,6 +34,7 @@ export class AppUpdates {
   private readonly dialog = inject(MatDialog);
   private readonly notify = inject(Notify);
   private readonly platform = inject(Platform);
+  private readonly confirmations = inject(Dialogs);
 
   private readonly holds = signal(0);
   private readonly dialogs = signal(0);
@@ -38,6 +42,13 @@ export class AppUpdates {
 
   /** A new version is downloaded and waiting. */
   readonly ready = signal(false);
+  /** The desktop shell's update state; null in a browser, an installed web app, or a shell too old to say. */
+  readonly desktop = signal<DesktopUpdateState | null>(null);
+  /** The version waiting to be installed by the desktop shell (the green Update button), or null. */
+  readonly desktopReady = computed(() => {
+    const state = this.desktop();
+    return state?.kind === 'ready' ? state.version : null;
+  });
   /** Something would be lost by reloading right now (a call, a dialog, unsaved work, a half-written message). */
   readonly busy = computed(() => this.holds() > 0 || this.dialogs() > 0 || this.draft());
 
@@ -50,6 +61,7 @@ export class AppUpdates {
   constructor() {
     this.announceUpdate();
     this.watchBusy();
+    this.watchDesktop();
     if (!this.sw?.isEnabled) return;
     const sw = this.sw;
 
@@ -92,6 +104,55 @@ export class AppUpdates {
     effect(() => {
       if (!this.busy()) queueMicrotask(() => this.evaluate(false));
     });
+  }
+
+  /** Asks the shell to look for an update now and says what it found (up to date, downloading, ready, not supported here). */
+  async checkDesktop(): Promise<void> {
+    const updates = this.platform.desktop?.updates;
+    if (!updates) return;
+    let state: DesktopUpdateState;
+    try {
+      state = await updates.check();
+    } catch {
+      this.notify.error('desktop.update.error');
+      return;
+    }
+    this.desktop.set(state);
+    switch (state.kind) {
+      case 'ready':
+        this.notify.info('desktop.update.ready', { version: state.version }, { key: 'desktop.update.restart', run: () => void this.installDesktop() });
+        break;
+      case 'downloading':
+        this.notify.info('desktop.update.downloading', { percent: state.percent });
+        break;
+      case 'up-to-date':
+        this.notify.info('desktop.update.upToDate');
+        break;
+      case 'unsupported':
+        this.notify.info('desktop.update.unsupported');
+        break;
+      case 'error':
+        this.notify.error('desktop.update.error');
+        break;
+      default:
+        this.notify.info('desktop.update.checking');
+    }
+  }
+
+  /** Restarts the desktop app into the downloaded update, after a confirmation if something would be interrupted. */
+  async installDesktop(): Promise<void> {
+    const updates = this.platform.desktop?.updates;
+    if (!updates || this.desktop()?.kind !== 'ready') return;
+    const wasBusy = this.busy();
+    const release = this.hold(); // the question itself must not be interrupted by the website's own update
+    try {
+      if (wasBusy && !(await this.confirmations.confirm({ titleKey: 'desktop.update.restartBusyTitle', messageKey: 'desktop.update.restartBusy', confirmKey: 'desktop.update.restart' }))) return;
+      await updates.install();
+    } catch {
+      this.notify.error('desktop.update.error');
+    } finally {
+      release();
+    }
   }
 
   /** Marks the app as busy until the returned function is called. */
@@ -155,6 +216,13 @@ export class AppUpdates {
     }
     const from = this.platform.desktop?.updatedFrom;
     if (from) this.notify.info('app.desktopUpdated', { version: this.platform.desktop?.version ?? '' });
+  }
+
+  private watchDesktop(): void {
+    const updates = this.platform.desktop?.updates;
+    if (!updates) return;
+    this.desktop.set(updates.state());
+    updates.onState((state) => this.desktop.set(state));
   }
 
   private watchBusy(): void {

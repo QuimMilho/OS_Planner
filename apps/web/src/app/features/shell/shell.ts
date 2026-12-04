@@ -12,6 +12,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, map } from 'rxjs';
+import { AppUpdates } from '../../core/app-updates';
 import { AuthStore } from '../../core/auth-store';
 import { Notify } from '../../core/notify';
 import { Online } from '../../core/online';
@@ -47,6 +48,7 @@ export class Shell {
   readonly sync = inject(Sync);
   readonly online = inject(Online);
   readonly platform = inject(Platform);
+  readonly updates = inject(AppUpdates);
   readonly quota = inject(QuotaStore);
   readonly nav = inject(NavContext);
   readonly treeStore = inject(TreeStore);

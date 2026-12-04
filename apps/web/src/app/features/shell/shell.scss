@@ -194,6 +194,24 @@
   }
 }
 
+// The green Update button: an update is downloaded and the app restarts into it when pressed.
+.update-ready {
+  color: var(--update);
+  mat-icon {
+    animation: update-pulse 2.4s ease-in-out 2;
+  }
+}
+@keyframes update-pulse {
+  50% {
+    transform: scale(1.18);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-ready mat-icon {
+    animation: none;
+  }
+}
+
 .avatar {
   display: grid;
   place-items: center;

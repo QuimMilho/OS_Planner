@@ -39,7 +39,7 @@ export function splitLabelName(name: string): { parent: string; value: string } 
   return parent && value ? { parent, value } : null;
 }
 
-/** Case-insensitive, numbers by value: `sprint 2` before `sprint 10`. The order the grouping tool and the tabs use. */
+/** Case-insensitive, numbers by value: `sprint 2` before `sprint 10`. The order the grouping tool uses. */
 export function naturalCompare(a: string, b: string): number {
   return (
     a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }) || (a < b ? -1 : a > b ? 1 : 0)
@@ -83,31 +83,4 @@ export function normalizeLabelIds(
 export function droppedLabelIds(next: readonly string[], stored: readonly string[]): string[] {
   const kept = new Set(stored);
   return [...new Set(next)].filter((id) => !kept.has(id));
-}
-
-/** The tab filter of a board: `all`, one child, or `none` (no label of the family). */
-export type TabSub = string | 'none' | null;
-
-/**
- * Does a task show under a tab? A tab on a label shows the tasks that carry it or one of its children. With `sub` a child id only
- * the tasks that carry that child, and with `'none'` those of the family that carry no label of it at all.
- */
-export function taskMatchesTab(
-  taskLabelIds: readonly string[],
-  tabLabelId: string,
-  labels: Iterable<LabelRef>,
-  sub: TabSub = null,
-): boolean {
-  const ref = byId(labels);
-  const tab = ref.get(tabLabelId);
-  if (!tab) return false;
-  const family = familyOf(tab);
-  const inFamily = taskLabelIds.filter((id) => {
-    const l = ref.get(id);
-    return !!l && familyOf(l) === family;
-  });
-  if (tab.parentId) return taskLabelIds.includes(tab.id);
-  if (sub === 'none') return inFamily.length === 0;
-  if (sub) return taskLabelIds.includes(sub);
-  return inFamily.length > 0;
 }

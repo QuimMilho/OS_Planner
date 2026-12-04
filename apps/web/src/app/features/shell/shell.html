@@ -61,6 +61,15 @@
         @if (sync.pending() > 0) { <span class="badge">{{ sync.pending() }}</span> }
       </button>
 
+      <span class="cdk-visually-hidden" role="status" data-update-status>
+        @if (updates.desktopReady(); as version) { {{ 'desktop.update.ready' | transloco: { version } }} }
+      </span>
+      @if (updates.desktopReady(); as version) {
+        <button mat-icon-button type="button" class="update-ready" data-update-ready (click)="updates.installDesktop()" [attr.aria-label]="'desktop.update.button' | transloco: { version }" [matTooltip]="'desktop.update.button' | transloco: { version }">
+          <mat-icon>system_update_alt</mat-icon>
+        </button>
+      }
+
       <button mat-icon-button type="button" [matMenuTriggerFor]="userMenu" [attr.aria-label]="'nav.account' | transloco"><span class="avatar">{{ initial() }}</span></button>
       <mat-menu #userMenu="matMenu">
         <div class="who" (click)="$event.stopPropagation()">
@@ -69,6 +78,9 @@
         </div>
         <a mat-menu-item routerLink="/app/history"><mat-icon>history</mat-icon>{{ 'nav.history' | transloco }}</a>
         <a mat-menu-item routerLink="/app/settings"><mat-icon>settings</mat-icon>{{ 'nav.settings' | transloco }}</a>
+        @if (platform.desktop?.updates) {
+          <button mat-menu-item type="button" data-check-updates (click)="updates.checkDesktop()"><mat-icon>update</mat-icon>{{ 'desktop.update.check' | transloco }}</button>
+        }
         <a mat-menu-item routerLink="/download"><mat-icon>install_desktop</mat-icon>{{ 'nav.getApp' | transloco }}</a>
         <button mat-menu-item type="button" (click)="signOut()"><mat-icon>logout</mat-icon>{{ 'nav.signOut' | transloco }}</button>
       </mat-menu>
