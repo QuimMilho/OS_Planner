@@ -11,7 +11,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "db:up": "docker compose up -d --wait mysql mailpit",
+    "db:up": "docker compose --profile db up -d --wait mysql mailpit",
     "db:down": "docker compose down",
     "build": "npm run build -w @os-planner/shared && npm run build -w @os-planner/web && npm run build -w @os-planner/server",
     "test": "npm run test:scripts && npm run test -w @os-planner/shared && npm run test -w @os-planner/server",

@@ -1,6 +1,6 @@
 # OS_Planner server + website in one image: the API, the built Angular app and /downloads, plus Chromium for PDF export.
 #   docker build -t os-planner .
-#   docker compose --profile prod up -d        (see README: needs a .env with secrets)
+#   docker compose --profile prod --profile db up -d   (see README: needs a .env with secrets; drop `--profile db` to use your own MySQL via DATABASE_URL)
 
 # ---------------------------------------------------------------- build
 FROM node:24-bookworm-slim AS build

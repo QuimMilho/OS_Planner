@@ -56,7 +56,7 @@ Requirements: Node 22+ (developed on 24), Docker, Google Chrome or Edge (for PDF
 
 ```bash
 cp .env.example .env              # then set JWT_ACCESS_SECRET / JWT_MEDIA_SECRET (>= 32 chars)
-docker compose up -d mysql mailpit
+docker compose up -d mysql mailpit   # `mysql` is in the optional `db` profile; naming it starts it (or: npm run db:up)
 npm install
 npm run build -w @os-planner/shared
 npm run prisma:migrate -w @os-planner/server
@@ -71,9 +71,21 @@ To use one origin like production, build the web app and set `WEB_DIST_DIR=apps/
 ## Run it (production, Docker)
 
 ```bash
-# .env: APP_URL=https://planner.example.com, JWT_ACCESS_SECRET, JWT_MEDIA_SECRET, MYSQL_PASSWORD, SMTP_*, RELEASE_TOKEN
+# .env: APP_URL=https://planner.example.com, JWT_ACCESS_SECRET, JWT_MEDIA_SECRET, SMTP_*, RELEASE_TOKEN
+# and either MYSQL_PASSWORD (bundled MySQL) or DATABASE_URL (your own MySQL), see below
+
+# A) with the MySQL from this compose file (profile `db`)
+docker compose --profile prod --profile db up -d --build
+
+# B) with your own MySQL: DATABASE_URL in .env, no `db` profile, so no MySQL container is started
 docker compose --profile prod up -d --build
 ```
+
+The container reads `DATABASE_URL` from `.env`; when it is not set it uses the bundled MySQL (`mysql://notes:<MYSQL_PASSWORD>@mysql:3306/notes`).
+The address must work **from inside the container**: `localhost` (the value in `.env.example`, meant for development) does not, so remove it
+from `.env` for A, and for B use a host name the container can reach, such as `host.docker.internal` for a MySQL on the same machine
+(`mysql://planner:…@host.docker.internal:3306/planner`; the compose file maps that name on Linux too). The server does not wait for the
+bundled MySQL: on a first start run `docker compose --profile db up -d --wait mysql` before the `prod` command, or just repeat the `prod` command if the server restarts before the database is ready (`restart: unless-stopped`).
 
 One image contains the API, the website and Chromium (PDF export); migrations run on start. Put it behind a
 TLS-terminating reverse proxy (an nginx config is included, see below) and set `TRUST_PROXY=true`. Data (uploads, installers) lives in the `notes-data` volume.
@@ -87,15 +99,17 @@ starts only when you ask for that profile with `--profile <name>` (repeat the fl
 
 | Profile | Services | What it is for | Command |
 | --- | --- | --- | --- |
-| *(none)* | `mysql`, `mailpit` | **Development.** Just the database and the mail catcher; you run the server and the website yourself with `npm run start:dev` / `npm start`. | `docker compose up -d mysql mailpit` |
-| `prod` | adds `server` | **Production.** Builds and runs the one image with the API, the website and PDF export, next to MySQL. It is reachable on `127.0.0.1:3000` only (see `SERVER_BIND`). Requires `APP_URL`, `JWT_ACCESS_SECRET` and `JWT_MEDIA_SECRET`. | `docker compose --profile prod up -d --build` |
+| *(none)* | `mailpit` | **Always on.** The development mail catcher. | `docker compose up -d` |
+| `db` | adds `mysql` | **The bundled MySQL 8.4** (utf8mb4 and full-text settings, `mysql-data` volume). Development uses it (`npm run db:up`); in production use it or skip it for your own MySQL. Naming the service (`docker compose up -d mysql mailpit`) starts it without the flag. | `docker compose --profile db up -d` |
+| `prod` | adds `server` | **Production.** Builds and runs the one image with the API, the website and PDF export. It uses `DATABASE_URL` (default: the bundled MySQL, so add `--profile db`). It is reachable on `127.0.0.1:3000` only (see `SERVER_BIND`). Requires `APP_URL`, `JWT_ACCESS_SECRET` and `JWT_MEDIA_SECRET`. | `docker compose --profile prod --profile db up -d --build` |
 | `proxy` | adds `proxy` (nginx) | **HTTPS in front of the server.** Terminates TLS on ports 80/443 and forwards to `server`. It needs the `server` service, so always combine it with `prod`; it also needs `OS_PLANNER_DOMAIN` and a certificate. | `docker compose --profile prod --profile proxy up -d --build` |
 | `voice` | adds `livekit` | **Voice and video channels.** A LiveKit media server (7880/tcp signalling, 7881/tcp and 7882/udp media). Needs `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` (and the same three `LIVEKIT_*` settings on the server); see "Voice and video". | `docker compose --profile voice up -d livekit` |
 | `scale` | adds `redis` | **Several server instances.** A Redis the instances share so live events reach people connected to any of them; set `REDIS_URL=redis://redis:6379` on each. One instance needs none. | `docker compose --profile scale up -d redis` |
 
 Notes: `mailpit` has no profile, so it also runs in production unless you stop it (`docker compose stop mailpit`) and set
 real `SMTP_*` values. Use the same `--profile` flags for every later command on the stack, for example
-`docker compose --profile prod --profile proxy logs -f proxy` or `... down`; without them Compose does not see the profiled services.
+`docker compose --profile prod --profile proxy logs -f proxy` or `... down`; without them Compose does not see the profiled services
+(add `--profile db` too when you use the bundled MySQL, or `down` leaves it running).
 
 ### HTTPS reverse proxy (nginx)
 
@@ -220,7 +234,7 @@ secrets, or a default database password (`notes`, `root`, …), and says which s
 
 ```bash
 node scripts/backup.mjs                          # ./backups/<time>/: database.sql.gz (one consistent mysqldump) + data.tar.gz (DATA_DIR) + manifest.json
-node scripts/backup.mjs --out=/srv/backups       # elsewhere; --no-docker uses a mysqldump on this machine instead of the compose "mysql" service
+node scripts/backup.mjs --out=/srv/backups       # elsewhere; --no-docker uses a mysqldump on this machine instead of the compose "mysql" service (use it with your own MySQL, i.e. without the `db` profile)
 
 docker compose --profile prod stop server        # restore: stop the server first
 node scripts/restore.mjs backups/2026-11-27T171500Z --yes     # replaces the database and DATA_DIR, then runs the migrations
@@ -234,7 +248,7 @@ A backup of an older version restores fine: the migrations bring it up to date.
 
 ### Upgrading
 
-Back up, pull the new version, `docker compose --profile prod up -d --build` (the image runs `prisma migrate deploy` before it starts). Migrations
+Back up, pull the new version, `docker compose --profile prod up -d --build` (add `--profile db` if you use the bundled MySQL; the image runs `prisma migrate deploy` before it starts). Migrations
 only move forward and keep data; they are rehearsed in the tests on a database filled by the very first version. Open tabs and desktop apps
 update themselves (see "Automatic updates"). Read `CHANGELOG.md` first; for **1.0.0** in particular:
 

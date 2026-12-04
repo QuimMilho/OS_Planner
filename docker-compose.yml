@@ -1,7 +1,10 @@
 name: notes
 
 services:
+  # The bundled MySQL. Optional: it only starts with the `db` profile (or when you name it), so a server that uses its own MySQL never starts it.
+  #   docker compose --profile db up -d            docker compose up -d mysql mailpit
   mysql:
+    profiles: ['db']
     image: mysql:8.4
     restart: unless-stopped
     command:
@@ -80,7 +83,11 @@ services:
           urls:
             - ${LIVEKIT_WEBHOOK_URL:-http://server:3000/api/voice/webhook}
 
-  # The whole app: API + website + downloads + PDF export.   docker compose --profile prod up -d --build
+  # The whole app: API + website + downloads + PDF export.
+  #   with the bundled MySQL:  docker compose --profile prod --profile db up -d --build
+  #   with your own MySQL:     set DATABASE_URL in .env, then  docker compose --profile prod up -d --build
+  # DATABASE_URL must be reachable from inside this container: never localhost. Use host.docker.internal for a MySQL on the host.
+  # There is no depends_on on `mysql`: the database may live elsewhere (the bundled one has to be up first when you use it).
   server:
     profiles: ['prod']
     build:
@@ -88,16 +95,15 @@ services:
       args:
         OS_PLANNER_API_URL: ${OS_PLANNER_API_URL:-}
     restart: unless-stopped
-    depends_on:
-      mysql:
-        condition: service_healthy
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     ports:
       # This machine only by default, so nothing is served over plain http to the network: put the proxy below (or your
       # own TLS proxy) in front. Set SERVER_BIND=0.0.0.0 to publish the port directly.
       - '${SERVER_BIND:-127.0.0.1}:${PORT:-3000}:3000'
     environment:
       APP_URL: ${APP_URL:?set APP_URL in .env to the public address, e.g. https://planner.example.com}
-      DATABASE_URL: mysql://notes:${MYSQL_PASSWORD:-notes}@mysql:3306/notes
+      DATABASE_URL: ${DATABASE_URL:-mysql://notes:${MYSQL_PASSWORD:-notes}@mysql:3306/notes}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env (at least 32 characters)}
       JWT_MEDIA_SECRET: ${JWT_MEDIA_SECRET:?set JWT_MEDIA_SECRET in .env (at least 32 characters)}
       SMTP_HOST: ${SMTP_HOST:-mailpit}
