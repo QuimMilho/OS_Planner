@@ -184,15 +184,17 @@ export class BoardList {
     });
     if (answer?.action !== 'ok') return;
     try {
-      // The first columns, in the person's language (the server would make English ones).
+      // A space with default statuses (its own or inherited) makes the columns itself; otherwise the first three, in the person's language.
       let last: string | null = null;
-      const columns = (['todo', 'doing', 'done'] as const).map((kind) => ({
-        id: uuidv7(),
-        name: this.lang.t(`board.col.${kind}`),
-        kind,
-        position: (last = positionBetween(last, null)),
-      }));
-      const board = await this.boards.createBoard(spaceId, { name: answer.value.trim(), columns });
+      const columns = this.boards.hasStatusSet(spaceId)
+        ? undefined
+        : (['todo', 'doing', 'done'] as const).map((kind) => ({
+            id: uuidv7(),
+            name: this.lang.t(`board.col.${kind}`),
+            kind,
+            position: (last = positionBetween(last, null)),
+          }));
+      const board = await this.boards.createBoard(spaceId, { name: answer.value.trim(), ...(columns ? { columns } : {}) });
       void this.router.navigate(['/app/b', board.id]);
     } catch (e) {
       this.notify.error(errKey(toProblem(e).code));

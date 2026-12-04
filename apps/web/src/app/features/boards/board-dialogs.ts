@@ -1,38 +1,25 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { RouterLink } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
-import { Permission, positionBetween } from '@os-planner/shared/lite';
-import type { ColumnDto, ColumnKind, LabelDto, TaskDto } from '@os-planner/shared';
-import { LABEL_COLORS, splitLabelName } from '@os-planner/shared/boards';
+import { positionBetween } from '@os-planner/shared/lite';
+import type { ColumnDto, ColumnKind, LabelDto, TaskDto, UpdateColumnInput } from '@os-planner/shared';
 import { toProblem } from '../../core/auth-store';
 import { Language } from '../../core/i18n';
 import { Notify } from '../../core/notify';
 import { BoardStore } from '../../data/board-store';
+import { TeamStore } from '../../data/team-store';
 import { Dialogs } from '../../shared/dialogs';
-import { chipStyle, errKey } from './board-util';
+import { errKey } from './board-util';
+import { ColorField } from './color-field';
+import { DIALOG_STYLES } from './dialog-styles';
+import { LabelsManager } from './labels-manager';
 import { LabelChip } from './label-chip';
 
 const KINDS: readonly ColumnKind[] = ['todo', 'doing', 'done', 'custom'];
-
-const DIALOG_STYLES = `
-  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
-  .row input[type='text'], .row input[type='number'], .row select, textarea, .field { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
-  .row input.grow, .grow { flex: 1; min-width: 120px; }
-  .row input[type='number'] { width: 70px; }
-  .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
-  .swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
-  .swatch.on { border-color: var(--text); }
-  h3 { margin: 18px 0 6px; font-size: 14px; }
-  .muted { color: var(--text-dim); font-size: 13px; }
-  .chip { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 13px; }
-  .err { color: var(--mat-sys-error); }
-  textarea { width: 100%; box-sizing: border-box; min-height: 56px; }
-  button.icon { background: none; border: 0; color: var(--text-dim); cursor: pointer; padding: 4px; border-radius: 6px; display: grid; place-items: center; }
-  button.icon:hover { background: var(--surface-3); }
-`;
 
 // ---------------------------------------------------------------- board settings
 
@@ -62,6 +49,10 @@ const DIALOG_STYLES = `
               }
             </select>
             <input type="number" min="1" max="999" [ngModel]="c.wipLimit" (change)="limit(c, $any($event.target).value)" [placeholder]="'column.noLimit' | transloco" [attr.aria-label]="'column.wipLimit' | transloco" data-column-wip />
+            @if (c.labelId) {
+              <span class="muted" data-column-linked>{{ 'board.col.linkedTo' | transloco: { label: labelName(c.labelId) } }}</span>
+            }
+            <button type="button" class="icon" (click)="details(c)" [attr.aria-label]="'board.col.details' | transloco" [attr.title]="'board.col.details' | transloco" data-action="column-details"><mat-icon>palette</mat-icon></button>
             <button type="button" class="icon" (click)="remove(c)" [attr.aria-label]="'common.delete' | transloco" data-action="delete-column"><mat-icon>delete</mat-icon></button>
           </div>
         }
@@ -86,6 +77,7 @@ export class BoardSettingsDialog {
   private readonly dialogs = inject(Dialogs);
   private readonly lang = inject(Language);
   private readonly notify = inject(Notify);
+  private readonly dialog = inject(MatDialog);
 
   protected readonly kinds = KINDS;
   protected readonly newName = signal('');
@@ -130,243 +122,97 @@ export class BoardSettingsDialog {
     await this.run(() => this.store.createColumn(this.data.boardId, { name }));
     this.newName.set('');
   }
-  protected async remove(c: ColumnDto): Promise<void> {
-    const others = this.columns().filter((x) => x.id !== c.id);
-    if (!others.length) return void this.error.set(this.lang.t('board.err.last_column'));
-    const has = this.store.tasks().some((t) => t.columnId === c.id && !t.deletedAt);
-    let moveTo: string | undefined;
-    if (has) {
-      const answer = await this.dialogs.prompt({
-        titleKey: 'column.deleteTitle',
-        labelKey: 'column.moveTasksTo',
-        value: others[0]!.name,
-        validate: (v) => (others.some((o) => o.name === v.trim()) ? null : 'column.moveToUnknown'),
-        confirmKey: 'common.delete',
-      });
-      if (answer?.action !== 'ok') return;
-      moveTo = others.find((o) => o.name === answer.value.trim())?.id;
-    } else if (!(await this.dialogs.confirm({ titleKey: 'column.deleteTitle', messageKey: 'column.deleteMessage', params: { name: c.name }, confirmKey: 'common.delete', danger: true }))) return;
-    await this.run(() => this.store.deleteColumn(c.id, moveTo ? { moveTo } : {}));
-    if (!this.error()) this.notify.info('column.deleted', { name: c.name });
+  protected labelName(id: string): string {
+    const l = this.store.labelById().get(id);
+    return l ? this.store.labelName(l) : '…';
+  }
+  protected details(c: ColumnDto): void {
+    this.dialog.open(ColumnDialog, { data: { boardId: this.data.boardId, columnId: c.id }, width: 'min(520px, 96vw)' });
+  }
+  protected remove(c: ColumnDto): Promise<void> {
+    return this.run(async () => {
+      if (await deleteColumnFlow(this.store, this.dialogs, c)) this.notify.info('column.deleted', { name: c.name });
+    });
   }
 }
 
-// ---------------------------------------------------------------- labels
+/**
+ * Deletes a column after asking where its cards go (and for confirmation when it is empty). Returns false when the person backed
+ * out or the board would be left without a column. The server moves the cards and takes the label of the deleted column off them.
+ */
+export async function deleteColumnFlow(store: BoardStore, dialogs: Dialogs, c: ColumnDto): Promise<boolean> {
+  const others = store.columnsOf(c.boardId).filter((x) => x.id !== c.id);
+  if (!others.length) throw new Error('last_column');
+  const has = store.tasks().some((t) => t.columnId === c.id && !t.deletedAt);
+  let moveTo: string | undefined;
+  if (has) {
+    const answer = await dialogs.prompt({
+      titleKey: 'column.deleteTitle',
+      labelKey: 'column.moveTasksTo',
+      value: others[0]!.name,
+      validate: (v) => (others.some((o) => o.name === v.trim()) ? null : 'column.moveToUnknown'),
+      confirmKey: 'common.delete',
+    });
+    if (answer?.action !== 'ok') return false;
+    moveTo = others.find((o) => o.name === answer.value.trim())?.id;
+  } else if (!(await dialogs.confirm({ titleKey: 'column.deleteTitle', messageKey: 'column.deleteMessage', params: { name: c.name }, confirmKey: 'common.delete', danger: true }))) return false;
+  await store.deleteColumn(c.id, moveTo ? { moveTo } : {});
+  return true;
+}
+
+// ---------------------------------------------------------------- one column
 
 /**
- * The labels a board can use: the ones of its space (changed here by whoever manages labels) and the ones it inherits, as a tree:
- * a parent with its sub-labels (`sprint`, `sprint:01`). Typing `sprint:01` as a name offers to make `01` under `sprint`.
+ * A column's details: name, what it means, colour, limit and the label it is linked to (phase 26). With `columnId` it edits that
+ * column; `mode: 'new'` adds a plain status and `mode: 'label'` adds a column linked to a label the board can use and no column has yet.
  */
 @Component({
-  selector: 'app-labels-dialog',
-  imports: [FormsModule, MatDialogModule, MatButtonModule, MatIconModule, TranslocoPipe, LabelChip],
+  selector: 'app-column-dialog',
+  imports: [FormsModule, MatDialogModule, MatButtonModule, MatIconModule, TranslocoPipe, ColorField, LabelChip],
   template: `
-    <h2 mat-dialog-title>{{ 'label.title' | transloco }}</h2>
+    <h2 mat-dialog-title>{{ (data.columnId ? 'board.col.edit' : data.mode === 'label' ? 'board.col.addFromLabel' : 'board.col.addStatus') | transloco }}</h2>
     <mat-dialog-content>
-      @if (canManage() && groupable() > 0) {
-        <div class="banner" data-group-banner>
-          <mat-icon aria-hidden="true">account_tree</mat-icon>
-          <span class="grow">{{ 'label.group.banner' | transloco: { n: groupable() } }}</span>
-          <button mat-stroked-button type="button" (click)="group()" data-action="group-labels">{{ 'label.group.run' | transloco }}</button>
-        </div>
-      }
-      @for (l of labels(); track l.id) {
-        <div class="row" [class.child]="!!l.parentId" [attr.data-label-row]="store.labelName(l)">
-          <app-label-chip [label]="l" [parent]="parentOf(l)" />
-          @if (l.spaceId !== data.spaceId) {
-            <span class="muted">{{ 'label.inherited' | transloco }}</span>
-          } @else if (canManage()) {
-            <input type="text" class="grow" [ngModel]="l.name" (change)="rename(l.id, $any($event.target).value)" maxlength="40" [attr.aria-label]="'label.name' | transloco" />
-            @if (!l.parentId) {
-              <span class="swatches">
-                @for (c of colors; track c) {
-                  <button type="button" class="swatch" [class.on]="c === l.color" [style.background]="c" (click)="recolor(l.id, c)" [attr.aria-label]="c"></button>
-                }
-              </span>
-              @if (!personal()) {
-                <label class="muted"><input type="checkbox" [ngModel]="l.inheritable" (change)="inherit(l.id, $any($event.target).checked)" /> {{ 'label.inheritable' | transloco }}</label>
-              }
-              <button type="button" class="icon" (click)="startSub(l.id)" [attr.aria-label]="'label.sub.add' | transloco" [attr.title]="'label.sub.add' | transloco" data-action="add-sub-label"><mat-icon>subdirectory_arrow_right</mat-icon></button>
-            }
-            <button type="button" class="icon" (click)="remove(l)" [attr.aria-label]="'common.delete' | transloco" data-action="delete-label"><mat-icon>delete</mat-icon></button>
-          }
-        </div>
-        @if (subOf() === l.id) {
-          <div class="row child" data-sub-row>
-            <input type="text" class="grow" [(ngModel)]="subValue" [placeholder]="'label.sub.valuePlaceholder' | transloco" maxlength="40" (keydown.enter)="addSub(l)" [attr.aria-label]="'label.sub.value' | transloco" data-new-sub-name />
-            <button mat-stroked-button type="button" (click)="addSub(l)" data-action="confirm-sub-label"><mat-icon>add</mat-icon>{{ 'label.add' | transloco }}</button>
-          </div>
+      @if (data.mode === 'label' && !chosen()) {
+        <p class="muted">{{ 'board.col.pickLabel' | transloco }}</p>
+        @for (l of freeLabels(); track l.id) {
+          <button type="button" class="pick" [class.child]="!!l.parentId" (click)="pick(l)" [attr.data-pick-label]="store.labelName(l)">
+            <app-label-chip [label]="l" [parent]="parentOf(l)" />
+          </button>
+        } @empty {
+          <p class="muted" data-no-free-labels>{{ 'board.col.noFreeLabels' | transloco }}</p>
         }
-      } @empty {
-        <p class="muted">{{ 'label.none' | transloco }}</p>
-      }
-      @if (canManage()) {
-        <h3>{{ 'label.new' | transloco }}</h3>
+      } @else {
         <div class="row">
-          <input type="text" class="grow" [(ngModel)]="name" [placeholder]="'label.name' | transloco" maxlength="81" (keydown.enter)="create()" data-new-label-name />
-          <span class="swatches">
-            @for (c of colors; track c) {
-              <button type="button" class="swatch" [class.on]="c === color()" [style.background]="c" (click)="color.set(c)" [attr.aria-label]="c"></button>
+          <input type="text" class="grow" [ngModel]="name()" (ngModelChange)="name.set($event)" maxlength="80" [attr.aria-label]="'column.name' | transloco" (keydown.enter)="save()" data-column-dialog-name />
+          <select [ngModel]="kind()" (ngModelChange)="kind.set($event)" [attr.aria-label]="'column.kindLabel' | transloco" data-column-dialog-kind>
+            @for (k of kinds; track k) {
+              <option [value]="k">{{ 'column.kind.' + k | transloco }}</option>
             }
-          </span>
-          @if (!personal()) {
-            <label class="muted"><input type="checkbox" [(ngModel)]="inheritable" /> {{ 'label.inheritable' | transloco }}</label>
-          }
-          <button mat-stroked-button type="button" (click)="create()" data-action="add-label"><mat-icon>add</mat-icon>{{ 'label.add' | transloco }}</button>
+          </select>
+          <input type="number" min="1" max="999" [ngModel]="wip()" (ngModelChange)="wip.set($event)" [placeholder]="'column.noLimit' | transloco" [attr.aria-label]="'column.wipLimit' | transloco" />
         </div>
-        @if (offer(); as o) {
-          <p class="muted" data-sub-offer>
-            @if (o.parent) {
-              {{ 'label.sub.create' | transloco: { parent: o.parentName, value: o.value } }}
-            } @else {
-              {{ 'label.sub.createNew' | transloco: { parent: o.parentName, value: o.value } }}
+        <h3>{{ 'board.col.colour' | transloco }}</h3>
+        <app-color-field [(value)]="color" [allowNone]="true" [label]="'board.col.colour' | transloco" />
+        <h3>{{ 'board.col.link' | transloco }}</h3>
+        <div class="row">
+          <select [ngModel]="labelId()" (ngModelChange)="labelId.set($event)" [attr.aria-label]="'board.col.link' | transloco" data-column-dialog-label>
+            <option value="">{{ 'board.col.noLabel' | transloco }}</option>
+            @for (l of linkable(); track l.id) {
+              <option [value]="l.id">{{ store.labelName(l) }}</option>
             }
-          </p>
-        }
+          </select>
+        </div>
+        <p class="muted">{{ 'board.col.linkHint' | transloco }}</p>
       }
       @if (error()) {
         <p class="err" role="alert">{{ error() }}</p>
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button mat-button type="button" mat-dialog-close>{{ 'common.close' | transloco }}</button>
-    </mat-dialog-actions>
-  `,
-  styles: DIALOG_STYLES + `
-    .child { margin-left: 28px; }
-    .banner { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-3); }
-  `,
-})
-export class LabelsDialog {
-  protected readonly data = inject<{ spaceId: string }>(MAT_DIALOG_DATA);
-  protected readonly store = inject(BoardStore);
-  private readonly dialogs = inject(Dialogs);
-  private readonly lang = inject(Language);
-  private readonly notify = inject(Notify);
-
-  protected readonly colors = LABEL_COLORS;
-  protected readonly name = signal('');
-  protected readonly color = signal<string>(LABEL_COLORS[5]);
-  protected inheritable = true;
-  protected subValue = '';
-  protected readonly subOf = signal<string | null>(null);
-  protected readonly error = signal('');
-  protected readonly labels = computed(() => this.store.labelsFor(this.data.spaceId));
-  protected readonly canManage = computed(() => this.store.canIn(this.data.spaceId, Permission.MANAGE_LABELS));
-  protected readonly personal = computed(() => this.store.isPersonalSpace(this.data.spaceId));
-  protected chip = chipStyle;
-
-  /** Labels of this space named `parent:value` from before sub-labels existed (the group tool turns them into children). */
-  protected readonly groupable = computed(() => {
-    const all = this.labels();
-    const parents = new Set(all.filter((l) => l.parentId).map((l) => l.parentId!));
-    return all.filter((l) => l.spaceId === this.data.spaceId && !l.parentId && !parents.has(l.id) && !!splitLabelName(l.name)).length;
-  });
-
-  /** What typing `sprint:01` in the new-label field will do: make `01` under the label `sprint` of this space (making that first when it is missing). */
-  protected readonly offer = computed(() => {
-    const split = splitLabelName(this.name());
-    if (!split) return null;
-    const parent = this.parentNamed(split.parent);
-    return { parent, parentName: parent?.name ?? split.parent, value: split.value };
-  });
-
-  protected parentOf(l: LabelDto): LabelDto | null {
-    return l.parentId ? (this.store.labelById().get(l.parentId) ?? null) : null;
-  }
-
-  private parentNamed(name: string): LabelDto | null {
-    const key = name.trim().toLowerCase();
-    return this.labels().find((l) => l.spaceId === this.data.spaceId && !l.parentId && l.name.trim().toLowerCase() === key && !splitLabelName(l.name)) ?? null;
-  }
-
-  private async run(fn: () => Promise<unknown>): Promise<void> {
-    this.error.set('');
-    try {
-      await fn();
-    } catch (e) {
-      this.error.set(this.lang.t(errKey(toProblem(e).code)));
-    }
-  }
-
-  protected async create(): Promise<void> {
-    const name = this.name().trim();
-    if (!name) return;
-    const split = splitLabelName(name);
-    if (split) {
-      await this.run(async () => {
-        const parent = this.parentNamed(split.parent) ?? (await this.store.createLabel(this.data.spaceId, { name: split.parent, color: this.color(), inheritable: this.inheritable }));
-        await this.store.createLabel(this.data.spaceId, { name: split.value, color: parent.color, parentId: parent.id });
-      });
-    } else await this.run(() => this.store.createLabel(this.data.spaceId, { name, color: this.color(), inheritable: this.inheritable }));
-    if (!this.error()) this.name.set('');
-  }
-  protected startSub(id: string): void {
-    this.subOf.set(this.subOf() === id ? null : id);
-    this.subValue = '';
-  }
-  protected async addSub(parent: LabelDto): Promise<void> {
-    const value = this.subValue.trim();
-    if (!value) return;
-    await this.run(() => this.store.createLabel(this.data.spaceId, { name: value, color: parent.color, parentId: parent.id }));
-    if (!this.error()) {
-      this.subValue = '';
-      this.subOf.set(null);
-    }
-  }
-  protected rename(id: string, name: string): Promise<void> {
-    return name.trim() ? this.run(() => this.store.updateLabel(id, { name: name.trim() })) : Promise.resolve();
-  }
-  protected recolor(id: string, color: string): Promise<void> {
-    return this.run(() => this.store.updateLabel(id, { color }));
-  }
-  protected inherit(id: string, inheritable: boolean): Promise<void> {
-    return this.run(() => this.store.updateLabel(id, { inheritable }));
-  }
-  protected async remove(l: LabelDto): Promise<void> {
-    const kids = this.labels().filter((x) => x.parentId === l.id);
-    let confirmed: boolean;
-    if (kids.length) {
-      // a parent takes its sub-labels with it: say how much is touched before it goes
-      const gone = new Set([l.id, ...kids.map((k) => k.id)]);
-      const tasks = this.store.tasks().filter((t) => !t.deletedAt && t.labelIds.some((id) => gone.has(id))).length;
-      const tabs = this.store.tabs().filter((t) => !t.deletedAt && gone.has(t.labelId)).length;
-      confirmed = await this.dialogs.confirm({ titleKey: 'label.deleteTitle', messageKey: 'label.deleteParentMessage', params: { name: l.name, children: kids.length, tasks, tabs }, confirmKey: 'common.delete', danger: true });
-    } else confirmed = await this.dialogs.confirm({ titleKey: 'label.deleteTitle', messageKey: 'label.deleteMessage', params: { name: this.store.labelName(l) }, confirmKey: 'common.delete', danger: true });
-    if (!confirmed) return;
-    await this.run(() => this.store.deleteLabel(l.id));
-  }
-
-  /** Dry run first: the dialog says exactly what the run will do. */
-  protected async group(): Promise<void> {
-    await this.run(async () => {
-      const plan = await this.store.groupLabels(this.data.spaceId, true);
-      if (!plan.children) return;
-      if (!(await this.dialogs.confirm({ titleKey: 'label.group.confirmTitle', messageKey: 'label.group.confirm', params: { ...plan }, confirmKey: 'label.group.run' }))) return;
-      const done = await this.store.groupLabels(this.data.spaceId, false);
-      this.notify.info('label.group.done', { ...done });
-    });
-  }
-}
-
-/** Picks the label a new tab filters by: every label of the board that has no tab yet, a parent before its sub-labels. */
-@Component({
-  selector: 'app-tab-picker',
-  imports: [MatDialogModule, MatButtonModule, TranslocoPipe, LabelChip],
-  template: `
-    <h2 mat-dialog-title>{{ 'board.tabs.addTitle' | transloco }}</h2>
-    <mat-dialog-content>
-      <p class="muted">{{ 'board.tabs.pick' | transloco }}</p>
-      @for (l of choices(); track l.id) {
-        <button type="button" class="pick" [class.child]="!!l.parentId" (click)="ref.close(l.id)" [attr.data-pick-label]="store.labelName(l)">
-          <app-label-chip [label]="l" [parent]="parentOf(l)" />
-        </button>
-      } @empty {
-        <p class="muted" data-tabs-empty>{{ 'board.tabs.empty' | transloco }}</p>
-      }
-    </mat-dialog-content>
-    <mat-dialog-actions align="end">
       <button mat-button type="button" mat-dialog-close>{{ 'common.cancel' | transloco }}</button>
+      @if (data.mode !== 'label' || chosen()) {
+        <button mat-flat-button type="button" (click)="save()" [disabled]="!name().trim()" data-action="save-column">{{ 'common.save' | transloco }}</button>
+      }
     </mat-dialog-actions>
   `,
   styles: DIALOG_STYLES + `
@@ -375,21 +221,100 @@ export class LabelsDialog {
     .pick.child { padding-left: 28px; }
   `,
 })
-export class TabPickerDialog {
-  private readonly data = inject<{ boardId: string }>(MAT_DIALOG_DATA);
-  protected readonly ref = inject<MatDialogRef<TabPickerDialog, string>>(MatDialogRef);
+export class ColumnDialog {
+  protected readonly data = inject<{ boardId: string; columnId?: string; mode?: 'new' | 'label' }>(MAT_DIALOG_DATA);
+  private readonly ref = inject<MatDialogRef<ColumnDialog>>(MatDialogRef);
   protected readonly store = inject(BoardStore);
+  private readonly lang = inject(Language);
 
-  protected readonly choices = computed(() => {
-    const board = this.store.boardById().get(this.data.boardId);
+  protected readonly kinds = KINDS;
+  private readonly existing = this.data.columnId ? this.store.columns().find((c) => c.id === this.data.columnId) : undefined;
+  protected readonly name = signal(this.existing?.name ?? '');
+  protected readonly kind = signal<ColumnKind>(this.existing?.kind ?? 'custom');
+  protected readonly color = signal<string | null>(this.existing?.color ?? null);
+  protected readonly wip = signal<number | null>(this.existing?.wipLimit ?? null);
+  protected readonly labelId = signal<string>(this.existing?.labelId ?? '');
+  protected readonly chosen = signal(false);
+  protected readonly error = signal('');
+
+  private readonly board = computed(() => this.store.boardById().get(this.data.boardId));
+  /** Labels of the board that no other column is linked to (a label links to at most one column). */
+  protected readonly linkable = computed(() => {
+    const board = this.board();
     if (!board) return [];
-    const taken = new Set(this.store.tabsOf(board.id).map((t) => t.labelId));
+    const taken = new Set(this.store.columnsOf(board.id).filter((c) => c.id !== this.data.columnId).map((c) => c.labelId));
     return this.store.labelsFor(board.spaceId).filter((l) => !taken.has(l.id));
   });
+  protected readonly freeLabels = this.linkable;
 
   protected parentOf(l: LabelDto): LabelDto | null {
     return l.parentId ? (this.store.labelById().get(l.parentId) ?? null) : null;
   }
+
+  /** From a label: the column takes the label's name and colour. */
+  protected pick(l: LabelDto): void {
+    this.name.set(this.store.labelName(l).slice(0, 80));
+    this.color.set(this.parentOf(l)?.color ?? l.color);
+    this.labelId.set(l.id);
+    this.chosen.set(true);
+  }
+
+  protected async save(): Promise<void> {
+    const name = this.name().trim();
+    if (!name) return;
+    const wip = this.wip();
+    const limit = wip === null || wip === undefined || !(Number(wip) >= 1) ? null : Math.min(999, Math.floor(Number(wip)));
+    this.error.set('');
+    try {
+      if (this.existing) {
+        const patch: UpdateColumnInput = {};
+        if (name !== this.existing.name) patch.name = name;
+        if (this.kind() !== this.existing.kind) patch.kind = this.kind();
+        if (this.color() !== this.existing.color) patch.color = this.color();
+        if (limit !== this.existing.wipLimit) patch.wipLimit = limit;
+        const label = this.labelId() || null;
+        if (label !== this.existing.labelId) patch.labelId = label;
+        if (Object.keys(patch).length) await this.store.updateColumn(this.existing.id, patch);
+      } else {
+        await this.store.createColumn(this.data.boardId, { name, kind: this.kind(), ...(this.color() ? { color: this.color() } : {}), ...(limit ? { wipLimit: limit } : {}), ...(this.labelId() ? { labelId: this.labelId() } : {}) });
+      }
+      this.ref.close(true);
+    } catch (e) {
+      this.error.set(this.lang.t(errKey(toProblem(e).code)));
+    }
+  }
+}
+
+// ---------------------------------------------------------------- labels
+
+/** The labels of a board's space in a window (the same manager as the Labels page, which it links to for a team or project space). */
+@Component({
+  selector: 'app-labels-dialog',
+  imports: [RouterLink, MatDialogModule, MatButtonModule, MatIconModule, TranslocoPipe, LabelsManager],
+  template: `
+    <h2 mat-dialog-title>{{ 'label.title' | transloco }}</h2>
+    <mat-dialog-content>
+      <app-labels-manager [spaceId]="data.spaceId" />
+    </mat-dialog-content>
+    <mat-dialog-actions align="end">
+      @if (pageLink(); as link) {
+        <a mat-button [routerLink]="link" mat-dialog-close data-action="open-labels-page"><mat-icon>open_in_new</mat-icon>{{ 'labels.page.manage' | transloco }}</a>
+      }
+      <button mat-button type="button" mat-dialog-close>{{ 'common.close' | transloco }}</button>
+    </mat-dialog-actions>
+  `,
+})
+export class LabelsDialog {
+  protected readonly data = inject<{ spaceId: string }>(MAT_DIALOG_DATA);
+  private readonly teams = inject(TeamStore);
+
+  /** The Labels page of the team or project the space belongs to (a personal space has none). */
+  protected readonly pageLink = computed(() => {
+    const place = this.teams.placeOfSpace(this.data.spaceId);
+    if (!place?.team) return null;
+    const project = place.projects.at(-1);
+    return project ? ['/app/t', place.team.id, 'p', project.id, 'labels'] : ['/app/t', place.team.id, 'labels'];
+  });
 }
 
 // ---------------------------------------------------------------- trash

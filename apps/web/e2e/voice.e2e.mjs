@@ -464,12 +464,12 @@ const watchSounds = (page) =>
   });
 const heard = (page) => page.evaluate(() => window.__sounds.slice());
 /** Waits until the sounds this page was asked to play are exactly these. */
-async function soundsAre(page, want, what = '') {
+async function soundsAre(page, want, what = '', timeout = 20_000) {
   try {
     await page.waitForFunction(
       (w) => JSON.stringify(window.__sounds) === JSON.stringify(w),
       want,
-      { timeout: 20_000 },
+      { timeout },
     );
   } catch {
     assert.deepEqual(await heard(page), want, what);
@@ -545,12 +545,19 @@ describe('voice sounds', { skip: SKIP }, () => {
       await joinCall(owner, lounge);
       await joinCall(ben, lounge);
       await joinCall(cleo, lounge);
-      await soundsAre(ben.page, ['self_join']);
+      await soundsAre(ben.page, ['self_join', 'other_join']); // Ben was there first, so he hears Cleo arrive
+      await ben.page.evaluate(() => (window.__sounds.length = 0));
 
-      // the connection to the media server breaks and comes back
-      await ben.page.evaluate(() => window.__sockets.forEach((ws) => ws.close(4000)));
-      await soundsAre(ben.page, ['self_join', 'disconnected', 'reconnected'], 'a connection that drops');
-      await tile(owner.page, ben).waitFor();
+      // the connection to the media server breaks and comes back: two sounds, and no second "you joined"
+      // (LiveKit resumes a signalling socket that closes on a healthy network without saying anything, so the media server itself restarts)
+      execFileSync('docker', ['restart', '-t', '1', NAME], { stdio: 'ignore', timeout: 60_000 });
+      await ben.page.waitForFunction(() => window.__sounds.includes('reconnected'), null, { timeout: 90_000 });
+      for (const d of [owner, cleo]) await tile(d.page, ben).waitFor({ timeout: 60_000 });
+      // the whole room went away, so Ben also hears the others leave and come back: what matters is his own connection, once each, and no "you joined"
+      await sleep(SOUND_PAUSE);
+      const own = (await heard(ben.page)).filter((s) => ['self_join', 'disconnected', 'reconnected'].includes(s));
+      assert.deepEqual(own, ['disconnected', 'reconnected'], 'a connection that drops');
+      await ben.page.evaluate(() => (window.__sounds.length = 0));
 
       // a moderator mutes and un-mutes Ben
       await tile(owner.page, ben).hover();
@@ -561,7 +568,7 @@ describe('voice sounds', { skip: SKIP }, () => {
       await tile(owner.page, ben).locator('[data-voice-moderate]').click();
       await owner.page.locator('.mat-mdc-menu-panel [data-voice-action=unmute]').click();
       await ben.page.locator('[data-voice-modmuted]').waitFor({ state: 'detached' });
-      await soundsAre(ben.page, ['self_join', 'disconnected', 'reconnected', 'moderated', 'moderated']);
+      await soundsAre(ben.page, ['moderated', 'moderated']);
 
       // Cleo is moved to the other channel: the notice and one "you joined", no "you left"
       await cleo.page.evaluate(() => (window.__sounds.length = 0));
@@ -964,7 +971,11 @@ describe('camera background pictures and the browser without support', () => {
       await owner.page.locator('[data-background-remove]').first().click();
       await owner.page.waitForFunction(() => document.querySelectorAll('[data-background-choice^="own-"]').length === 5);
       assert.equal((await savedBackground(owner.page)).kind, 'none');
-      while (await owner.page.locator('[data-background-remove]').count()) await owner.page.locator('[data-background-remove]').first().click();
+      // one at a time, waiting for each to go (a second click on a button that is on its way out finds it detached)
+      for (let left = await owner.page.locator('[data-background-remove]').count(); left > 0; left--) {
+        await owner.page.locator('[data-background-remove]').first().click();
+        await owner.page.waitForFunction((n) => document.querySelectorAll('[data-background-remove]').length === n, left - 1);
+      }
       assert.equal((await storedPictures(owner.page, owner.id)).length, 0);
       assert.deepEqual(owner.problems, []);
       await owner.close();
@@ -1133,11 +1144,8 @@ describe('channel list drag and drop', () => {
       });
 
       // somebody is in the call: they must move with the channel
-      await webhook({
-        event: 'participant_joined',
-        room: { name: lounge },
-        participant: { sid: 'PA_order', identity: ben.id, joinedAt: Math.floor(Date.now() / 1000) },
-      });
+      // (really in the call: a made-up webhook person is swept away within seconds when the media server answers)
+      await joinCall(ben, lounge);
       await owner.page.locator(`[data-voice-item] [data-voice-participant][data-user="${ben.id}"]`).waitFor();
 
       // a voice channel above a text channel

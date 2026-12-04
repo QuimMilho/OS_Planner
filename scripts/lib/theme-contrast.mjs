@@ -184,6 +184,7 @@ export function readThemes(scssPath = THEMES_SCSS) {
       '--text',
       '--text-dim',
       '--accent',
+      '--update',
       '--mat-sys-primary',
       '--mat-sys-on-primary',
     ]) {
@@ -208,6 +209,7 @@ export function checkThemes(themes) {
       add(theme, `text on ${surface}`, c['--text'], c[surface], THRESHOLDS.text);
       add(theme, `dim text on ${surface}`, c['--text-dim'], c[surface], THRESHOLDS.text);
       add(theme, `accent on ${surface}`, c['--accent'], c[surface], THRESHOLDS.accent);
+      add(theme, `update on ${surface}`, c['--update'], c[surface], THRESHOLDS.accent);
     }
     add(theme, 'border on --surface', c['--border'], c['--surface'], THRESHOLDS.border);
     add(

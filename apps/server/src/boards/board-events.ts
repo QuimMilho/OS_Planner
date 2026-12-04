@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { BOARD_EVENTS } from '@os-planner/shared';
+import { BOARD_EVENTS, comparePositions, SPACE_STATUS_EVENTS } from '@os-planner/shared';
 import { EventBus } from '../events/event-bus.js';
 import type { Tx } from '../prisma/prisma.service.js';
+import { toBoardDto, toColumnDto } from './board-views.js';
 
 type BoardEventName = (typeof BOARD_EVENTS)[keyof typeof BOARD_EVENTS];
+type StatusEventName = (typeof SPACE_STATUS_EVENTS)[keyof typeof SPACE_STATUS_EVENTS];
 
 /**
  * What the boards feature announces. The row itself goes to the room of its board (`board:<id>`, which only people who may see
@@ -19,5 +21,22 @@ export class BoardEvents {
     const { spaceId, boardId, id, payload } = args;
     if (boardId) this.bus.publishAfterCommit(tx, 'room.event', { rooms: [`board:${boardId}`], name, payload });
     this.bus.publishAfterCommit(tx, 'room.event', { rooms: [`space:${spaceId}`], name, payload: { spaceId, boardId, id } });
+  }
+
+  /** Tells the board's room its board and columns (what a viewer needs to redraw the frame). */
+  async announceBoard(tx: Tx, boardId: string): Promise<void> {
+    const board = await tx.board.findUniqueOrThrow({ where: { id: boardId } });
+    const columns = await tx.boardColumn.findMany({ where: { boardId } });
+    this.emit(tx, BOARD_EVENTS.boardUpdated, {
+      spaceId: board.spaceId,
+      boardId,
+      id: boardId,
+      payload: { board: toBoardDto(board), columns: columns.sort((a, b) => comparePositions(a, b)).map(toColumnDto) },
+    });
+  }
+
+  /** The default statuses of a space changed (phase 26): the space room hears only where and what, like every space event. */
+  emitStatus(tx: Tx, name: StatusEventName, spaceId: string, id: string): void {
+    this.bus.publishAfterCommit(tx, 'room.event', { rooms: [`space:${spaceId}`], name, payload: { spaceId, id } });
   }
 }

@@ -800,7 +800,8 @@ export class TaskDrawer {
     const d = a.data as Record<string, string | boolean | null | undefined>;
     const dates = a.kind === 'dates' ? { due: d['dueAt'] ? formatDue(String(d['dueAt']), !!d['allDay'], this.lang.current) : '—', start: d['startAt'] ? formatDue(String(d['startAt']), !!d['allDay'], this.lang.current) : '—' } : {};
     const priority = a.kind === 'priority' ? { from: this.lang.t(`task.priority.${d['from']}`), to: this.lang.t(`task.priority.${d['to']}`) } : {};
-    return this.lang.t(`activity.${a.kind}`, { ...d, ...dates, ...priority });
+    const via = (a.kind === 'labeled' || a.kind === 'unlabeled') && d['viaColumn'] ? 'ViaColumn' : '';
+    return this.lang.t(`activity.${a.kind}${via}`, { ...d, ...dates, ...priority });
   }
 
   // ------------------------------------------------------------------ the rest

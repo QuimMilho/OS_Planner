@@ -13,6 +13,13 @@ const MAX_DEPTH = 6;
 const MAX_NODES = 2000;
 const MAX_TEXT = 20_000;
 const LINK_PROTOCOLS = ['http:', 'https:', 'mailto:'];
+/** Link attributes besides `href`, with the longest string each may hold (`target` is `_blank` or null). */
+const LINK_ATTR_MAX = new Map<string, number>([
+  ['target', 8],
+  ['rel', 200],
+  ['class', 200],
+  ['title', 500],
+]);
 
 export const TASK_DOC_NODES = ['doc', 'paragraph', 'bulletList', 'orderedList', 'listItem', 'hardBreak', 'text'] as const;
 export const TASK_DOC_MARKS = ['bold', 'italic', 'strike', 'code', 'link'] as const;
@@ -54,7 +61,15 @@ export function validateTaskDescription(input: unknown): DescriptionCheck {
       const attrs = m['attrs'];
       if (m['type'] === 'link') {
         if (!isObject(attrs) || !isSafeLink(attrs['href'])) return fail('bad_link');
-        for (const k of Object.keys(attrs)) if (!['href', 'target', 'rel', 'class'].includes(k)) return fail('unknown_attr');
+        // The editor's link mark always writes href, target, rel, class and title (null when unset).
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k === 'href') continue;
+          if (!LINK_ATTR_MAX.has(k)) return fail('unknown_attr');
+          if (v === null || v === undefined) continue;
+          if (k === 'target') {
+            if (v !== '_blank') return fail('bad_attrs');
+          } else if (typeof v !== 'string' || v.length > LINK_ATTR_MAX.get(k)!) return fail('bad_attrs');
+        }
       } else if (attrs !== undefined && !(isObject(attrs) && Object.keys(attrs).length === 0)) return fail('unknown_attr');
     }
   };

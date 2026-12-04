@@ -190,6 +190,8 @@ html {
   --text: var(--mat-sys-on-surface);
   --text-dim: var(--mat-sys-on-surface-variant);
   --accent: var(--mat-sys-primary);
+  // The desktop app's "Update" button: green on every theme (readable on the toolbar surfaces, see check-theme-contrast.mjs).
+  --update: light-dark(#157a32, #5fd68a);
 
   // Syntax highlighting in code blocks (highlight.js class names).
   --hl-keyword: #a626a4;

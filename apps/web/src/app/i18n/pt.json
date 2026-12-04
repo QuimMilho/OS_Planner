@@ -3,6 +3,34 @@
     "updated": "O OS_Planner foi atualizado.",
     "desktopUpdated": "A aplicação de ambiente de trabalho do OS_Planner foi atualizada para a versão {{version}}."
   },
+  "desktop": {
+    "card": {
+      "title": "Aplicação de ambiente de trabalho",
+      "version": "Versão {{version}}",
+      "note": "As atualizações são descarregadas em segundo plano e instaladas quando fecha a aplicação ou a volta a abrir, ou quando carrega em Atualizar."
+    },
+    "update": {
+      "button": "Atualizar para a versão {{version}} e reiniciar",
+      "ready": "O OS_Planner {{version}} está pronto. Reinicie para o instalar.",
+      "restart": "Reiniciar",
+      "check": "Procurar atualizações",
+      "checking": "A procurar atualizações…",
+      "downloading": "A descarregar a atualização… {{percent}} %",
+      "upToDate": "O OS_Planner está atualizado.",
+      "error": "Não foi possível procurar atualizações. Tente novamente mais tarde.",
+      "unsupported": "Neste tipo de instalação, as atualizações são instaladas a partir da página de transferências.",
+      "idle": "As atualizações são procuradas automaticamente.",
+      "restartBusyTitle": "Reiniciar para atualizar?",
+      "restartBusy": "Uma chamada, uma janela aberta ou trabalho por guardar serão interrompidos. Reiniciar mesmo assim?"
+    },
+    "close": {
+      "label": "Quando fecho a janela",
+      "ask": "Perguntar",
+      "exit": "Sair",
+      "background": "Manter em segundo plano",
+      "needsTray": "Manter a aplicação a correr precisa de uma área de notificação (bandeja do sistema), que este ambiente de trabalho não tem."
+    }
+  },
   "common": {
     "ok": "OK",
     "cancel": "Cancelar",
@@ -41,6 +69,9 @@
     "newPage": "Nova página",
     "defaultCategory": "Geral",
     "moveTo": "Mover para…",
+    "moveNothing": "Não há outro sítio para onde mover isto.",
+    "moveTopLevel": "Nível principal",
+    "moveNoAccess": "Não pode editar páginas neste caderno.",
     "moveUp": "Mover para cima",
     "moveDown": "Mover para baixo",
     "toggle": "Expandir ou recolher",
@@ -1387,7 +1418,24 @@
       "status": "Estado",
       "priority": "Prioridade",
       "due": "Prazo",
-      "assignee": "Atribuída a"
+      "assignee": "Atribuída a",
+      "drag": "Mover a coluna {{name}} (Alt+setas move-a uma posição)",
+      "menu": "Opções da coluna {{name}}",
+      "add": "Adicionar coluna",
+      "addStatus": "Novo estado",
+      "addFromLabel": "A partir de uma etiqueta",
+      "moveLeft": "Mover para a esquerda",
+      "moveRight": "Mover para a direita",
+      "edit": "Editar coluna",
+      "unlink": "Desligar da etiqueta",
+      "details": "Cor, etiqueta e detalhes",
+      "colour": "Cor",
+      "link": "Etiqueta ligada",
+      "noLabel": "Sem etiqueta (uma coluna simples)",
+      "linkHint": "Um cartão está numa coluna ligada exatamente enquanto tem a etiqueta: movê-lo para a coluna junta a etiqueta, tirar a etiqueta move-o para fora.",
+      "linkedTo": "Ligada à etiqueta {{label}}",
+      "pickLabel": "Escolha a etiqueta a que a nova coluna fica ligada.",
+      "noFreeLabels": "Todas as etiquetas já têm coluna, ou ainda não há etiquetas."
     },
     "err": {
       "offline": "Está sem ligação. Tente de novo quando estiver ligado.",
@@ -1414,26 +1462,13 @@
       "error": "Algo correu mal. Tente de novo.",
       "label_depth": "Uma subetiqueta não pode ter subetiquetas.",
       "label_exists": "Essa família já tem uma etiqueta com esse nome.",
-      "tab_limit_reached": "Um quadro não pode ter mais separadores.",
-      "tab_exists": "Essa etiqueta já tem um separador neste quadro."
+      "column_label_exists": "Outra coluna deste quadro já está ligada a essa etiqueta.",
+      "status_label_exists": "Outro estado já está ligado a essa etiqueta.",
+      "status_limit_reached": "Uma equipa ou um projeto não pode ter mais estados."
     },
     "groupFamily": "Família de etiquetas",
     "family": "Família",
-    "familyNone": "Sem etiqueta da família",
-    "tabs": {
-      "aria": "Separadores do quadro",
-      "subAria": "Subseparadores",
-      "all": "Tudo",
-      "none": "Nenhum",
-      "add": "Adicionar separador",
-      "addTitle": "Adicionar um separador",
-      "pick": "Escolha a etiqueta pela qual o separador filtra.",
-      "remove": "Remover separador",
-      "moveLeft": "Mover para a esquerda",
-      "moveRight": "Mover para a direita",
-      "menu": "Opções do separador",
-      "empty": "Todas as etiquetas já têm separador, ou ainda não há etiquetas."
-    }
+    "familyNone": "Sem etiqueta da família"
   },
   "column": {
     "title": "Colunas",
@@ -1538,8 +1573,8 @@
     "inherited": "Vem de cima",
     "inheritable": "Também para os projetos abaixo",
     "deleteTitle": "Eliminar etiqueta",
-    "deleteMessage": "Remover “{{name}}” de todas as tarefas?",
-    "deleteParentMessage": "Remover “{{name}}” e as suas {{children}} subetiquetas de {{tasks}} tarefas e de {{tabs}} separadores?",
+    "deleteMessage": "Remover “{{name}}” de todas as tarefas? Uma coluna ou um estado ligado a ela passa a simples.",
+    "deleteParentMessage": "Remover “{{name}}” e as suas {{children}} subetiquetas de {{tasks}} tarefas? As colunas e os estados ligados a elas passam a simples.",
     "sub": {
       "add": "Adicionar subetiqueta",
       "replaces": "substitui {{name}}",
@@ -1554,7 +1589,9 @@
       "confirm": "Isto cria {{parents}} etiquetas-mãe e move {{children}} etiquetas para dentro delas. As {{tasks}} tarefas que têm várias etiquetas da mesma família ficam com a última e perdem {{detached}}.",
       "run": "Agrupar",
       "done": "Agrupadas {{children}} etiquetas em {{parents}} etiquetas-mãe novas."
-    }
+    },
+    "colour": "Cor",
+    "description": "Descrição (opcional)"
   },
   "myTasks": {
     "title": "As minhas tarefas",
@@ -1586,7 +1623,9 @@
     "attachment_added": "anexou {{name}}",
     "attachment_removed": "retirou {{name}}",
     "deleted": "eliminou a tarefa",
-    "restored": "restaurou a tarefa"
+    "restored": "restaurou a tarefa",
+    "labeledViaColumn": "juntou a etiqueta {{name}} ao movê-la para uma coluna",
+    "unlabeledViaColumn": "retirou a etiqueta {{name}} ao movê-la para fora da sua coluna"
   },
   "calendar": {
     "title": "Calendário",
@@ -2163,6 +2202,51 @@
         "mint": "Menta",
         "wall": "Parede lisa"
       }
+    }
+  },
+  "color": {
+    "preset": "Cor",
+    "none": "Sem cor",
+    "custom": "Cor personalizada",
+    "hex": "Cor como #rrggbb",
+    "hexInvalid": "Use uma cor como #3b82f6.",
+    "lowContrast": {
+      "light": "Esta cor vê-se mal num cartão claro (menos de 3:1). Pode usá-la na mesma.",
+      "dark": "Esta cor vê-se mal num cartão escuro (menos de 3:1). Pode usá-la na mesma."
+    }
+  },
+  "status": {
+    "pageTitle": "Definições dos quadros",
+    "tab": "Estados",
+    "hint": "As colunas com que os novos quadros começam. Depois disso o quadro fica com as suas colunas: mudar os estados nunca altera um quadro por si.",
+    "inherited": "Este espaço não tem estados próprios, por isso os novos quadros usam os de {{from}}.",
+    "none": "Ainda sem estados: os novos quadros começam com Por fazer, Em curso e Concluído.",
+    "add": "Adicionar estado",
+    "applyTitle": "Aplicar aos quadros existentes",
+    "applyHint": "Junta os estados que faltam a cada quadro (comparados pelo nome, sem distinguir maiúsculas nem acentos). Nada é removido nem renomeado.",
+    "apply": "Aplicar aos quadros existentes",
+    "noAccess": "Pode ver os estados mas não os alterar.",
+    "deleteTitle": "Eliminar o estado",
+    "deleteMessage": "Eliminar o estado “{{name}}”? Os quadros que já o têm mantêm a coluna.",
+    "applyNothing": "Todos os quadros já têm estes estados.",
+    "applySkippedOnly": "Nada a juntar: {{skipped}} quadros ficam de fora por passarem a ter colunas a mais.",
+    "applyConfirmTitle": "Aplicar os estados",
+    "applyConfirm": "Isto junta {{columnsAdded}} colunas a {{boards}} quadros ({{skipped}} ficam de fora por terem colunas a mais). Continuar?",
+    "applyDone": "Juntou {{columnsAdded}} colunas a {{boards}} quadros."
+  },
+  "labels": {
+    "page": {
+      "tab": "Etiquetas",
+      "breadcrumb": "Onde está esta página",
+      "readOnly": "Pode ver estas etiquetas mas não as alterar.",
+      "search": "Procurar etiquetas",
+      "noMatch": "Nenhuma etiqueta corresponde.",
+      "usage": "{{n}} tarefas",
+      "usageTitle": "Tarefas neste dispositivo que têm a etiqueta",
+      "manage": "Gerir etiquetas",
+      "inherited": "Etiquetas herdadas",
+      "inheritedFrom": "De {{name}}",
+      "noInherited": "Aqui não se herda nada: os espaços acima não têm etiquetas marcadas para os projetos abaixo."
     }
   }
 }

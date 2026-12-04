@@ -83,3 +83,5 @@ Found by running the e2e (neither was visible from reading the code), both fixed
 
 Checked on 2026-12-03: `tsc`, `ng build`, `i18n-check`; `chat.test.ts` 40/40; `dm.e2e` 3/3, `joining.e2e` 4/4, `voice.e2e` "channel list drag and drop" and "voice off" (with `E2E_NO_VOICE=1`, so the real-LiveKit tests were skipped).
 Not caused by this phase: `voice.e2e` "voice channels are made and listed…" fails most runs (3 of 4) at the channel settings step (`userLimit` saved as null while `quality` is saved); `channel-settings.ts` was not touched.
+
+Update 2026-12-04: with a real media server running, "channel list drag and drop" failed because the test made Ben a call participant with a made-up webhook and the server's reconciliation (every 5 s in the e2e stack) swept him away; the test now has Ben really join the call (the page behaved correctly). It passes, as does the whole of `voice.e2e.mjs`. The note above about "voice channels are made and listed…" failing most runs was not seen again.

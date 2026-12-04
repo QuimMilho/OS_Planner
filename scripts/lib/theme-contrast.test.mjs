@@ -115,6 +115,7 @@ describe('the real themes (apps/web/src/themes.scss)', () => {
           '--text',
           '--text-dim',
           '--accent',
+          '--update',
           '--mat-sys-primary',
           '--mat-sys-on-primary',
         ].map((k) => [k, [60, 60, 60]]),

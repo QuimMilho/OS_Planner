@@ -65,4 +65,9 @@ Nothing to change in `deploy/nginx/os-planner.conf.template` (no new prefixes, s
 See [overview §4.3](overview.md#43-definition-of-done-all-phases).
 
 ## Result
-(not built yet)
+Built 2026-12-04.
+
+- **Link attributes:** `description.ts` now has `LINK_ATTR_MAX` (`target` is `_blank` or null; `rel` and `class` up to 200 characters; `title` up to 500). A wrong type is `bad_attrs`, any other attribute `unknown_attr`. The document is stored as received. Shared test `editorLink(href)` builds the real five-attribute shape; the server test (`boards.test.ts`) stores and returns one.
+- **Move dialog:** `MoveDialog` finds the item's notebook and lists `treeOfSpace(notebook.spaceId)`; a notebook shared with the person lists only itself (`sharedTree`). A folder stays in its own notebook and its notebook row is selectable ("Top level", `data-notebook` on the button), disabled when the folder is already at the top. A page may go to any folder of the space; folders of notebooks where `AccessStore.can(EDIT_PAGES)` is false are disabled with `tree.moveNoAccess`. The empty state (`tree.moveNothing`) shows when no row is enabled. New keys: `tree.moveNothing`, `tree.moveTopLevel`, `tree.moveNoAccess` (the last was not in the plan).
+- **Tests:** shared 43 in `boards.test.ts`, server `boards.test.ts` 28, new `apps/web/e2e/move-and-links.e2e.mjs` (3 tests: team notebook move + top level + second device, empty state + shared notebook, link survives a reload). i18n check passes.
+- Sharing a notebook needs a team in common with the other person (the e2e creates one).

@@ -46,7 +46,7 @@ describe('desktop shell', () => {
         process: typeof window.process,
         fs: typeof window.fs,
       }));
-      assert.deepEqual(probe.bridge, { isDesktop: true, keys: ['isDesktop', 'onMenuCommand', 'platform', 'saveFile', 'setBusy', 'updatedFrom', 'version'] });
+      assert.deepEqual(probe.bridge, { isDesktop: true, keys: ['closeAction', 'isDesktop', 'onMenuCommand', 'platform', 'saveFile', 'setBusy', 'trayAvailable', 'updatedFrom', 'updates', 'version'] });
       assert.equal(probe.config, 'undefined');
       assert.equal(probe.require, 'undefined');
       assert.equal(probe.process, 'undefined');

@@ -21,11 +21,13 @@ import { AppsPanel } from '../site/apps-panel';
 import { OfflineSettings } from '../history/offline-settings';
 import { Features } from '../../data/features';
 import { VoiceSettings } from '../voice/voice-settings';
+import { DesktopCard } from './desktop-card';
 import { SecurityCard } from './security-card';
+import { Platform } from '../../core/platform';
 
 @Component({
   selector: 'app-settings-page',
-  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, TranslocoPipe, AppsPanel, BlockedUsers, NotificationSettings, CalendarSync, OfflineSettings, VoiceSettings, SecurityCard],
+  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, TranslocoPipe, AppsPanel, BlockedUsers, NotificationSettings, CalendarSync, OfflineSettings, VoiceSettings, SecurityCard, DesktopCard],
   template: `
     <div class="wrap">
       <h1>{{ 'nav.settings' | transloco }}</h1>
@@ -145,6 +147,13 @@ import { SecurityCard } from './security-card';
         <app-offline-settings />
       </section>
 
+      @if (platform.desktop) {
+        <section class="card" id="desktop">
+          <h2>{{ 'desktop.card.title' | transloco }}</h2>
+          <app-desktop-card />
+        </section>
+      }
+
       <section class="card" id="security">
         <h2>{{ 'settings.security.title' | transloco }}</h2>
         <app-security-card />
@@ -215,6 +224,7 @@ export class SettingsPage implements OnInit {
   readonly quota = inject(QuotaStore);
   readonly themes = THEMES;
   readonly features = inject(Features);
+  readonly platform = inject(Platform);
   private readonly http = inject(HttpClient);
   private readonly notify = inject(Notify);
 

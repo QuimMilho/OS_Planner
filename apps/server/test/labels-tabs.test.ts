@@ -5,7 +5,6 @@ import {
   Permission,
   positionBetween,
   type BoardDetailDto,
-  type BoardTabDto,
   type GroupLabelsResultDto,
   type LabelDto,
   type SyncChangesDto,
@@ -17,7 +16,7 @@ import { BOARD_LIMITS } from '@os-planner/shared/boards';
 import { createTestApp, type TestApp } from './app.js';
 import { personalSpaceId, signup, uuid, type Account } from './helpers.js';
 
-// Phase 19: sub-labels (one level, exclusive per family) and the shared label tabs of a board.
+// Phase 19: sub-labels (one level, exclusive per family). The label tabs of a board were dropped in phase 26 (see label-columns.test.ts).
 
 const ADMIN_EMAIL = `labels-admin${Date.now()}@example.com`;
 let t: TestApp;
@@ -132,21 +131,26 @@ const batch = async (ops: object[], who: Account = owner): Promise<SyncOpResult[
   return res.body.results;
 };
 
-const tabRes = (who: Account, boardId: string, body: object) =>
-  t.http.post(`/api/boards/${boardId}/tabs`).set(who.auth).send(body);
-async function newTab(
-  boardId: string,
-  labelId: string,
-  who: Account = owner,
-): Promise<BoardTabDto> {
-  const res = await tabRes(who, boardId, { id: uuid(), labelId });
-  expect(res.status, JSON.stringify(res.body)).toBe(201);
-  return res.body;
-}
-const tabsOf = async (who: Account, boardId: string): Promise<BoardTabDto[]> =>
-  (await t.http.get(`/api/boards/${boardId}/tabs`).set(who.auth)).body;
-
 // ------------------------------------------------------------------ label rules
+
+// Phase 25: a label can have any #rrggbb colour (the server never limited it to the presets).
+describe('custom label colours', () => {
+  it('a custom colour is stored in lower case on create and on update; text that is not #rrggbb is 400', async () => {
+    const team = await newTeam();
+    const made = await newLabel(team.spaceId, 'brand', { color: '#A1B2C3' });
+    expect(made.color).toBe('#a1b2c3');
+    const patched = await t.http.patch(`/api/labels/${made.id}`).set(owner.auth).send({ color: '#0FA0Ee' });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    expect(patched.body.color).toBe('#0fa0ee');
+    expect((await t.prisma.label.findUniqueOrThrow({ where: { id: made.id } })).color).toBe('#0fa0ee');
+    for (const bad of ['red', '#abc', '#12345g', 'rgb(1,2,3)', '#1234567', '']) {
+      const res = await t.http.patch(`/api/labels/${made.id}`).set(owner.auth).send({ color: bad });
+      expect(res.status, bad).toBe(400);
+      expect((await labelRes(owner, team.spaceId, { name: 'x' + bad.length, color: bad })).status, bad).toBe(400);
+    }
+    expect((await t.prisma.label.findUniqueOrThrow({ where: { id: made.id } })).color).toBe('#0fa0ee');
+  });
+});
 
 describe('sub-labels', () => {
   it("a child lives in its parent's space, follows its inheritable, and shows as a child in the list and the board", async () => {
@@ -565,246 +569,3 @@ describe('grouping labels named parent:value', () => {
     expect((await group(team.spaceId, true, member)).status).toBe(200);
   });
 });
-
-// ------------------------------------------------------------------ tabs
-
-describe('board tabs', () => {
-  it('create, list, order, move and remove for MANAGE_BOARDS; everyone who sees the board sees them in the detail', async () => {
-    const team = await newTeam();
-    const board = await newBoard(owner, team.spaceId);
-    const a = await newLabel(team.spaceId, 'a');
-    const b = await newLabel(team.spaceId, 'b');
-    const c = await newLabel(team.spaceId, 'c');
-    const ta = await newTab(board.id, a.id);
-    const tb = await newTab(board.id, b.id);
-    const tc = await newTab(board.id, c.id);
-    expect((await tabsOf(member, board.id)).map((x) => x.labelId)).toEqual([a.id, b.id, c.id]);
-    expect((await detail(member, board.id)).tabs.map((x) => x.id)).toEqual([ta.id, tb.id, tc.id]);
-
-    const order = await t.http
-      .put(`/api/boards/${board.id}/tabs/order`)
-      .set(owner.auth)
-      .send({ ids: [tc.id, ta.id, tb.id] });
-    expect(order.status, JSON.stringify(order.body)).toBe(200);
-    expect((await tabsOf(member, board.id)).map((x) => x.id)).toEqual([tc.id, ta.id, tb.id]);
-    expect(
-      (
-        await t.http
-          .put(`/api/boards/${board.id}/tabs/order`)
-          .set(owner.auth)
-          .send({ ids: [ta.id, tb.id] })
-      ).status,
-    ).toBe(422); // a tab missing
-    expect(
-      (
-        await t.http
-          .put(`/api/boards/${board.id}/tabs/order`)
-          .set(owner.auth)
-          .send({ ids: [ta.id, ta.id, tb.id] })
-      ).status,
-    ).toBe(422);
-
-    const moved = await t.http
-      .patch(`/api/board-tabs/${tc.id}`)
-      .set(owner.auth)
-      .send({ position: positionBetween((await tabsOf(owner, board.id)).at(-1)!.position, null) });
-    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
-    expect((await tabsOf(owner, board.id)).at(-1)!.id).toBe(tc.id);
-
-    expect((await t.http.delete(`/api/board-tabs/${ta.id}`).set(owner.auth)).status).toBe(204);
-    expect((await tabsOf(member, board.id)).map((x) => x.id)).toEqual([tb.id, tc.id]);
-    expect((await t.http.delete(`/api/board-tabs/${ta.id}`).set(owner.auth)).status).toBe(204); // idempotent
-    const tomb = await t.prisma.boardTab.findUniqueOrThrow({ where: { id: ta.id } });
-    expect(tomb.deletedAt).not.toBeNull();
-  });
-
-  it('a member without MANAGE_BOARDS sees the tabs but cannot change them (403); a person who cannot see the board gets 404', async () => {
-    const team = await newTeam();
-    const board = await newBoard(owner, team.spaceId);
-    const a = await newLabel(team.spaceId, 'a');
-    const tab = await newTab(board.id, a.id);
-    expect((await tabsOf(member, board.id)).length).toBe(1);
-    expect((await tabRes(member, board.id, { labelId: a.id })).status).toBe(403);
-    expect(
-      (
-        await t.http
-          .patch(`/api/board-tabs/${tab.id}`)
-          .set(member.auth)
-          .send({ position: nextPos() })
-      ).status,
-    ).toBe(403);
-    expect((await t.http.delete(`/api/board-tabs/${tab.id}`).set(member.auth)).status).toBe(403);
-    expect(
-      (
-        await t.http
-          .put(`/api/boards/${board.id}/tabs/order`)
-          .set(member.auth)
-          .send({ ids: [tab.id] })
-      ).status,
-    ).toBe(403);
-    expect((await t.http.get(`/api/boards/${board.id}/tabs`).set(outsider.auth)).status).toBe(404);
-    expect((await tabRes(outsider, board.id, { labelId: a.id })).status).toBe(404);
-    expect(
-      (
-        await t.http
-          .patch(`/api/board-tabs/${tab.id}`)
-          .set(outsider.auth)
-          .send({ position: nextPos() })
-      ).status,
-    ).toBe(404);
-    expect((await t.http.delete(`/api/board-tabs/${tab.id}`).set(outsider.auth)).status).toBe(404);
-  });
-
-  it("the label must be usable in the board's space, a label has one tab per board, and a board has at most tabsPerBoard", async () => {
-    const team = await newTeam();
-    const project = await newProject(team.id);
-    const board = await newBoard(owner, project.spaceId);
-    const inherited = await newLabel(team.spaceId, 'team-wide'); // from the team above: fine
-    const projectOnly = await newLabel(project.spaceId, 'project');
-    const teamBoard = await newBoard(owner, team.spaceId);
-    expect((await tabRes(owner, board.id, { labelId: inherited.id })).status).toBe(201);
-    expect((await tabRes(owner, board.id, { labelId: inherited.id })).status).toBe(409); // already a tab
-    expect((await tabRes(owner, teamBoard.id, { labelId: projectOnly.id })).status).toBe(422); // never from below
-    expect((await tabRes(owner, board.id, { labelId: uuid() })).status).toBe(422);
-    const mine = await personalSpaceId(t, owner.id);
-    const foreign = await newLabel(mine, 'private');
-    expect((await tabRes(owner, board.id, { labelId: foreign.id })).status).toBe(422); // a label of an unrelated space
-    // idempotent by id
-    const id = uuid();
-    const other = await newLabel(project.spaceId, 'other');
-    expect((await tabRes(owner, board.id, { id, labelId: other.id })).status).toBe(201);
-    expect((await tabRes(owner, board.id, { id, labelId: other.id })).body.id).toBe(id);
-    // the limit
-    const rows = Array.from({ length: BOARD_LIMITS.tabsPerBoard - 2 }, () => ({
-      id: uuid(),
-      spaceId: project.spaceId,
-      name: `x${uuid().slice(0, 8)}`,
-      color: '#112233',
-      seq: 1n,
-    }));
-    await t.prisma.label.createMany({ data: rows });
-    for (const r of rows)
-      await t.prisma.boardTab.create({
-        data: {
-          id: uuid(),
-          boardId: board.id,
-          spaceId: project.spaceId,
-          labelId: r.id,
-          position: nextPos(),
-          seq: 1n,
-        },
-      });
-    const last = await newLabel(project.spaceId, 'last');
-    expect((await tabRes(owner, board.id, { labelId: last.id })).status).toBe(409);
-  });
-
-  it('deleting a label, or switching inheritable off, tombstones the tabs on it (also in other spaces); a child that goes takes its tab', async () => {
-    const team = await newTeam();
-    const project = await newProject(team.id);
-    const teamBoard = await newBoard(owner, team.spaceId);
-    const projBoard = await newBoard(owner, project.spaceId);
-    const wide = await newLabel(team.spaceId, 'wide');
-    const gone = await newLabel(team.spaceId, 'gone');
-    const sprint = await newLabel(team.spaceId, 'sprint');
-    const s1 = await child(team.spaceId, sprint, '01');
-    const tWideTeam = await newTab(teamBoard.id, wide.id);
-    const tWideProj = await newTab(projBoard.id, wide.id);
-    const tGoneProj = await newTab(projBoard.id, gone.id);
-    const tS1 = await newTab(projBoard.id, s1.id);
-    const live = async (id: string) =>
-      (await t.prisma.boardTab.findUniqueOrThrow({ where: { id } })).deletedAt === null;
-
-    expect(
-      (await t.http.patch(`/api/labels/${wide.id}`).set(owner.auth).send({ inheritable: false }))
-        .status,
-    ).toBe(200);
-    expect(await live(tWideProj.id)).toBe(false); // the project can no longer use it
-    expect(await live(tWideTeam.id)).toBe(true); // the team's own board still can
-
-    expect((await t.http.delete(`/api/labels/${gone.id}`).set(owner.auth)).status).toBe(204);
-    expect(await live(tGoneProj.id)).toBe(false);
-
-    // deleting the parent takes the tab on its child
-    expect(await live(tS1.id)).toBe(true);
-    expect((await t.http.delete(`/api/labels/${sprint.id}`).set(owner.auth)).status).toBe(204);
-    expect(await live(tS1.id)).toBe(false);
-    expect((await tabsOf(owner, projBoard.id)).length).toBe(0);
-    // a device hears of the tombstones through the project's cursor
-    const sync = (
-      await t.http
-        .get('/api/sync/changes')
-        .set(owner.auth)
-        .query({ cursors: JSON.stringify({ [project.spaceId]: 0 }) })
-    ).body as SyncChangesDto;
-    expect(
-      sync.spaces[project.spaceId]!.tabs!.filter((x) => x.deletedAt)
-        .map((x) => x.id)
-        .sort(),
-    ).toEqual([tWideProj.id, tGoneProj.id, tS1.id].sort());
-  });
-
-  it('duplicating a board copies its tabs', async () => {
-    const team = await newTeam();
-    const board = await newBoard(owner, team.spaceId);
-    const a = await newLabel(team.spaceId, 'a');
-    const b = await newLabel(team.spaceId, 'b');
-    await newTab(board.id, a.id);
-    await newTab(board.id, b.id);
-    const copy = await t.http
-      .post(`/api/boards/${board.id}/duplicate`)
-      .set(owner.auth)
-      .send({ id: uuid(), name: 'Copy' });
-    expect(copy.status, JSON.stringify(copy.body)).toBe(201);
-    const tabs = await tabsOf(owner, copy.body.id);
-    expect(tabs.map((x) => x.labelId)).toEqual([a.id, b.id]);
-    expect(tabs.every((x) => x.boardId === copy.body.id)).toBe(true);
-  });
-
-  it('tabs are in sync for people who see the board and left out for people who may not', async () => {
-    const team = await newTeam();
-    const board = await newBoard(owner, team.spaceId);
-    const hidden = await newBoard(owner, team.spaceId);
-    const a = await newLabel(team.spaceId, 'a');
-    const tab = await newTab(board.id, a.id);
-    const hiddenTab = await newTab(hidden.id, a.id);
-    // hide the second board from members with an overwrite
-    const hide = await t.http
-      .put('/api/overwrites')
-      .set(owner.auth)
-      .send({
-        targetKind: 'board',
-        targetId: hidden.id,
-        subjectKind: 'member',
-        subjectId: member.id,
-        allow: '0',
-        deny: permissionsToString(Permission.VIEW_BOARDS),
-      });
-    expect(hide.status, JSON.stringify(hide.body)).toBe(200);
-    const fetch = async (who: Account) =>
-      (
-        (
-          await t.http
-            .get('/api/sync/changes')
-            .set(who.auth)
-            .query({ cursors: JSON.stringify({ [team.spaceId]: 0 }) })
-        ).body as SyncChangesDto
-      ).spaces[team.spaceId]!;
-    const mine = await fetch(owner);
-    expect(mine.tabs!.map((x) => x.id).sort()).toEqual([tab.id, hiddenTab.id].sort());
-    const theirs = await fetch(member);
-    expect(theirs.hiddenBoards).toEqual([hidden.id]);
-    expect(theirs.tabs!.map((x) => x.id)).toEqual([tab.id]);
-    expect((await t.http.get(`/api/boards/${hidden.id}/tabs`).set(member.auth)).status).toBe(404);
-    expect(await fetchEmpty(owner, team.spaceId, mine.cursor)).toEqual([]);
-  });
-});
-
-async function fetchEmpty(who: Account, spaceId: string, cursor: number): Promise<BoardTabDto[]> {
-  const res = (
-    await t.http
-      .get('/api/sync/changes')
-      .set(who.auth)
-      .query({ cursors: JSON.stringify({ [spaceId]: cursor }) })
-  ).body as SyncChangesDto;
-  return res.spaces[spaceId]!.tabs ?? [];
-}

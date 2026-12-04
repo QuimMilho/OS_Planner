@@ -1,7 +1,7 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import {
-  BOARD_EVENTS,
   comparePositions,
+  evenPositions,
   Permission,
   permissionsToString,
   positionBetween,
@@ -13,10 +13,11 @@ import {
   type CreateColumnInput,
   type DeleteColumnInput,
   type DuplicateBoardInput,
+  type OrderColumnsInput,
   type UpdateBoardInput,
   type UpdateColumnInput,
 } from '@os-planner/shared';
-import { BOARD_LIMITS } from '@os-planner/shared/boards';
+import { BOARD_LIMITS, reconcileLabelColumn } from '@os-planner/shared/boards';
 import { newId } from '../common/crypto.js';
 import { ChangeSeqService } from '../prisma/change-seq.service.js';
 import { PrismaService, type Tx } from '../prisma/prisma.service.js';
@@ -24,9 +25,10 @@ import { QuotaService } from '../quota/quota.service.js';
 import { PermissionService } from '../spaces/permission.service.js';
 import { idTaken, invalid, notFound } from '../tree/tree.error.js';
 import { BoardEvents } from './board-events.js';
-import { BoardTabsService } from './board-tabs.service.js';
-import { TASK_INCLUDE, toBoardDto, toBoardTabDto, toColumnDto, toLabelDto, toTaskDto, taskBytes } from './board-views.js';
+import { TASK_INCLUDE, toBoardDto, toColumnDto, toLabelDto, toTaskDto, taskBytes } from './board-views.js';
+import { ColumnLabelsService } from './column-labels.service.js';
 import { LabelsService } from './labels.service.js';
+import { StatusesService } from './statuses.service.js';
 
 const DEFAULT_COLUMNS = [
   { name: 'To do', kind: 'todo' },
@@ -46,7 +48,8 @@ export class BoardsService {
     private readonly quota: QuotaService,
     private readonly labels: LabelsService,
     private readonly events: BoardEvents,
-    private readonly tabs: BoardTabsService,
+    private readonly columnLabels: ColumnLabelsService,
+    private readonly statuses: StatusesService,
   ) {}
 
   // ---------------------------------------------------------------- reading
@@ -63,19 +66,17 @@ export class BoardsService {
   async detail(userId: string, id: string): Promise<BoardDetailDto> {
     const access = await this.perms.requireBoard(userId, id);
     if (access.board.deletedAt) throw notFound();
-    const [columns, tasks, labels, members, tabs] = await Promise.all([
+    const [columns, tasks, labels, members] = await Promise.all([
       this.prisma.boardColumn.findMany({ where: { boardId: id, deletedAt: null } }),
       this.prisma.task.findMany({ where: { boardId: id, deletedAt: null }, include: TASK_INCLUDE }),
       this.labels.usable(access.board.spaceId),
       this.membersOf(access.board, access.chat?.teamId ?? null, userId),
-      this.prisma.boardTab.findMany({ where: { boardId: id, deletedAt: null } }),
     ]);
     return {
       board: toBoardDto(access.board),
       columns: columns.sort(byPosition).map(toColumnDto),
       tasks: tasks.map(toTaskDto).sort(byPosition),
       labels: labels.map(toLabelDto),
-      tabs: tabs.sort(byPosition).map(toBoardTabDto),
       members,
       permissions: permissionsToString(access.perms),
     };
@@ -112,15 +113,19 @@ export class BoardsService {
       const board = await tx.board.create({
         data: { id: input.id, spaceId, name: input.name, description: input.description ?? '', icon: input.icon ?? null, color: input.color ?? null, position: input.position, createdBy: userId, seq },
       });
-      const columns = input.columns?.length ? input.columns : this.defaultColumns();
+      // Columns: the ones asked for, else a copy of the nearest status set (project, then team), else To do / Doing / Done.
+      const columns = input.columns?.length ? input.columns : ((await this.statuses.defaultColumns(tx, spaceId)) ?? this.defaultColumns());
       if (new Set(columns.map((c) => c.id)).size !== columns.length) throw invalid('duplicate_column');
+      const linked = columns.map((c) => c.labelId).filter((l): l is string => !!l);
+      if (new Set(linked).size !== linked.length) throw new ConflictException('column_label_exists');
+      await this.labels.assertUsable(tx, spaceId, linked);
       for (const c of columns) {
         if (await tx.boardColumn.findUnique({ where: { id: c.id }, select: { id: true } })) throw idTaken();
         await tx.boardColumn.create({
-          data: { id: c.id, boardId: board.id, spaceId, name: c.name, position: c.position, kind: c.kind ?? 'custom', wipLimit: c.wipLimit ?? null, color: c.color ?? null, seq },
+          data: { id: c.id, boardId: board.id, spaceId, name: c.name, position: c.position, kind: c.kind ?? 'custom', wipLimit: c.wipLimit ?? null, color: c.color ?? null, labelId: c.labelId ?? null, seq },
         });
       }
-      await this.announce(tx, board.id);
+      await this.events.announceBoard(tx, board.id);
       return toBoardDto(board);
     });
   }
@@ -150,7 +155,7 @@ export class BoardsService {
           seq,
         },
       });
-      await this.announce(tx, id);
+      await this.events.announceBoard(tx, id);
       return toBoardDto(row);
     });
   }
@@ -166,7 +171,7 @@ export class BoardsService {
       await tx.board.update({ where: { id }, data: { deletedAt, seq } });
       await tx.boardColumn.updateMany({ where: { boardId: id, deletedAt: null }, data: { deletedAt, seq } });
       await tx.task.updateMany({ where: { boardId: id, deletedAt: null }, data: { deletedAt, seq } });
-      await this.announce(tx, id);
+      await this.events.announceBoard(tx, id);
     });
   }
 
@@ -181,7 +186,7 @@ export class BoardsService {
       const row = await tx.board.update({ where: { id }, data: { deletedAt: null, seq } });
       await tx.boardColumn.updateMany({ where: { boardId: id, deletedAt: stamp }, data: { deletedAt: null, seq } });
       await tx.task.updateMany({ where: { boardId: id, deletedAt: stamp }, data: { deletedAt: null, seq } });
-      await this.announce(tx, id);
+      await this.events.announceBoard(tx, id);
       return toBoardDto(row);
     });
   }
@@ -212,9 +217,8 @@ export class BoardsService {
       for (const c of columns) {
         const cid = newId();
         columnMap.set(c.id, cid);
-        await tx.boardColumn.create({ data: { id: cid, boardId: copy.id, spaceId, name: c.name, position: c.position, kind: c.kind, wipLimit: c.wipLimit, color: c.color, seq } });
+        await tx.boardColumn.create({ data: { id: cid, boardId: copy.id, spaceId, name: c.name, position: c.position, kind: c.kind, wipLimit: c.wipLimit, color: c.color, labelId: c.labelId, seq } });
       }
-      await this.tabs.copy(tx, id, copy.id, spaceId, seq);
       if (canTasks) {
         const tasks = await tx.task.findMany({ where: { boardId: id, deletedAt: null }, include: TASK_INCLUDE });
         const idMap = new Map(tasks.map((t) => [t.id, newId()]));
@@ -249,7 +253,7 @@ export class BoardsService {
           await tx.taskActivity.create({ data: { id: newId(), taskId: nid, actorId: userId, kind: 'created', data: { from: id } } });
         }
       }
-      await this.announce(tx, copy.id);
+      await this.events.announceBoard(tx, copy.id);
       return toBoardDto(copy);
     });
   }
@@ -269,10 +273,13 @@ export class BoardsService {
       const board = await tx.board.findFirst({ where: { id: boardId, deletedAt: null } });
       if (!board) throw notFound();
       if ((await tx.boardColumn.count({ where: { boardId, deletedAt: null } })) >= BOARD_LIMITS.columnsPerBoard) throw new ConflictException('column_limit_reached');
+      if (input.labelId) await this.columnLabels.assertLinkable(tx, spaceId, boardId, input.labelId);
       const row = await tx.boardColumn.create({
-        data: { id: input.id, boardId, spaceId, name: input.name, position: input.position, kind: input.kind ?? 'custom', wipLimit: input.wipLimit ?? null, color: input.color ?? null, seq },
+        data: { id: input.id, boardId, spaceId, name: input.name, position: input.position, kind: input.kind ?? 'custom', wipLimit: input.wipLimit ?? null, color: input.color ?? null, labelId: input.labelId ?? null, seq },
       });
-      await this.announce(tx, boardId);
+      // The cards that already wear the label move in.
+      if (row.labelId) await this.columnLabels.linkTasks(tx, row, seq, userId);
+      await this.events.announceBoard(tx, boardId);
       return toColumnDto(row);
     });
   }
@@ -285,6 +292,8 @@ export class BoardsService {
       const seq = await this.seq.next(tx, access.board.spaceId);
       const current = await tx.boardColumn.findFirst({ where: { id, deletedAt: null } });
       if (!current) throw notFound();
+      const linking = patch.labelId !== undefined && patch.labelId !== null && patch.labelId !== current.labelId;
+      if (linking) await this.columnLabels.assertLinkable(tx, access.board.spaceId, current.boardId, patch.labelId!, id);
       const row = await tx.boardColumn.update({
         where: { id },
         data: {
@@ -293,6 +302,7 @@ export class BoardsService {
           ...(patch.kind !== undefined && { kind: patch.kind }),
           ...(patch.wipLimit !== undefined && { wipLimit: patch.wipLimit }),
           ...(patch.color !== undefined && { color: patch.color }),
+          ...(patch.labelId !== undefined && { labelId: patch.labelId }),
           seq,
         },
       });
@@ -301,8 +311,26 @@ export class BoardsService {
         if (patch.kind === 'done') await tx.task.updateMany({ where: { columnId: id, deletedAt: null, completedAt: null }, data: { completedAt: new Date(), seq } });
         else if (current.kind === 'done') await tx.task.updateMany({ where: { columnId: id, deletedAt: null, completedAt: { not: null } }, data: { completedAt: null, seq } });
       }
-      await this.announce(tx, current.boardId);
+      // Linking moves every card of the board that wears the label into the column (unlinking changes nothing).
+      if (linking) await this.columnLabels.linkTasks(tx, row, seq, userId);
+      await this.events.announceBoard(tx, current.boardId);
       return toColumnDto(row);
+    });
+  }
+
+  /** Puts the columns in the given order: every live column of the board exactly once (`422 bad_order` otherwise). */
+  async orderColumns(userId: string, boardId: string, input: OrderColumnsInput): Promise<ColumnDto[]> {
+    const access = await this.perms.requireBoard(userId, boardId, Permission.MANAGE_BOARDS);
+    if (access.board.deletedAt) throw notFound();
+    return this.prisma.fresh(async (tx) => {
+      const seq = await this.seq.next(tx, access.board.spaceId);
+      const live = await tx.boardColumn.findMany({ where: { boardId, deletedAt: null } });
+      const ids = [...new Set(input.ids)];
+      if (ids.length !== input.ids.length || ids.length !== live.length || live.some((c) => !ids.includes(c.id))) throw invalid('bad_order');
+      const keys = evenPositions(ids.length);
+      for (const [i, id] of ids.entries()) await tx.boardColumn.update({ where: { id }, data: { position: keys[i]!, seq } });
+      await this.events.announceBoard(tx, boardId);
+      return (await tx.boardColumn.findMany({ where: { boardId, deletedAt: null } })).sort(byPosition).map(toColumnDto);
     });
   }
 
@@ -317,34 +345,28 @@ export class BoardsService {
       if (!current || current.deletedAt) return;
       const others = await tx.boardColumn.findMany({ where: { boardId: current.boardId, deletedAt: null, id: { not: id } } });
       if (!others.length) throw invalid('last_column');
-      const tasks = await tx.task.findMany({ where: { columnId: id, deletedAt: null }, select: { id: true, parentTaskId: true, position: true } });
+      const tasks = await tx.task.findMany({ where: { columnId: id, deletedAt: null }, select: { id: true, parentTaskId: true, position: true, labels: { select: { labelId: true } } } });
       if (tasks.length) {
         const target = others.find((c) => c.id === input.moveTo);
         if (!target) throw invalid('move_to_required');
         const inTarget = await tx.task.findMany({ where: { columnId: target.id, deletedAt: null, parentTaskId: null }, select: { id: true, position: true } });
         let last = inTarget.sort(byPosition).at(-1)?.position ?? null;
+        // The moved cards lose the label of the deleted column and gain the one of the target (the deleted column still counts for the rules).
+        const ruleColumns = [...others, current];
         for (const t of [...tasks].filter((x) => !x.parentTaskId).sort(byPosition)) {
           last = positionBetween(last, null);
+          const have = t.labels.map((l) => l.labelId);
+          const moved = reconcileLabelColumn({ columnId: id, labelIds: have }, { columnId: target.id }, ruleColumns);
+          const added = moved.labelIds.filter((l) => !have.includes(l));
+          const removed = have.filter((l) => !moved.labelIds.includes(l));
+          if (added.length) await tx.taskLabel.createMany({ data: added.map((labelId) => ({ taskId: t.id, labelId })) });
+          if (removed.length) await tx.taskLabel.deleteMany({ where: { taskId: t.id, labelId: { in: removed } } });
           await tx.task.update({ where: { id: t.id }, data: { columnId: target.id, position: last, seq, ...(target.kind === 'done' ? { completedAt: new Date() } : column.kind === 'done' ? { completedAt: null } : {}) } });
         }
         await tx.task.updateMany({ where: { columnId: id, deletedAt: null, parentTaskId: { not: null } }, data: { columnId: target.id, seq } });
       }
       await tx.boardColumn.update({ where: { id }, data: { deletedAt: new Date(), seq } });
-      await this.announce(tx, current.boardId);
-    });
-  }
-
-  // ---------------------------------------------------------------- events
-
-  /** Tells the board's room its board and columns (what a viewer needs to redraw the frame). */
-  private async announce(tx: Tx, boardId: string): Promise<void> {
-    const board = await tx.board.findUniqueOrThrow({ where: { id: boardId } });
-    const columns = await tx.boardColumn.findMany({ where: { boardId } });
-    this.events.emit(tx, BOARD_EVENTS.boardUpdated, {
-      spaceId: board.spaceId,
-      boardId,
-      id: boardId,
-      payload: { board: toBoardDto(board), columns: columns.sort(byPosition).map(toColumnDto) },
+      await this.events.announceBoard(tx, current.boardId);
     });
   }
 }

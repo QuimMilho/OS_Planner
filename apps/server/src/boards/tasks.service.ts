@@ -14,7 +14,7 @@ import {
   type TaskDto,
   type UpdateTaskInput,
 } from '@os-planner/shared';
-import { BOARD_LIMITS, droppedLabelIds, labelFullName, normalizeLabelIds, validateTaskDescription } from '@os-planner/shared/boards';
+import { BOARD_LIMITS, droppedLabelIds, labelFullName, normalizeLabelIds, reconcileLabelColumn, validateTaskDescription } from '@os-planner/shared/boards';
 import { newId } from '../common/crypto.js';
 import { changedKeys, guardDelete, guardUpdate } from '../common/merge-scope.js';
 import { jsonEquals } from '../common/stable-json.js';
@@ -28,8 +28,18 @@ import { PermissionService, type BoardAccess } from '../spaces/permission.servic
 import { forbidden, idTaken, invalid, notFound, wipLimit } from '../tree/tree.error.js';
 import { BoardEvents } from './board-events.js';
 import { normalizeAllDay, TASK_INCLUDE, taskBytes, toTaskDto, type TaskRow } from './board-views.js';
+import { ColumnLabelsService } from './column-labels.service.js';
 import { LabelsService } from './labels.service.js';
 import { isOwnTask, OWN_FIELDS, TaskAccess, type TaskContext } from './task-access.js';
+
+/** What an update does to a task's column and labels while it runs (label columns, phase 26). */
+interface PlaceState {
+  columnId: string;
+  labelIds: string[];
+  completed: boolean;
+  /** Labels the label-column rules added or removed on top of what was asked: logged as "via column". */
+  via: Set<string>;
+}
 
 type Field = 'title' | 'description' | 'priority' | 'startAt' | 'dueAt' | 'allDay' | 'completed' | 'assigneeIds' | 'labelIds' | 'checklist';
 
@@ -45,6 +55,7 @@ export class TasksService {
     private readonly perms: PermissionService,
     private readonly quota: QuotaService,
     private readonly labels: LabelsService,
+    private readonly columnLabels: ColumnLabelsService,
     private readonly events: BoardEvents,
     private readonly access: TaskAccess,
     private readonly notifications: NotificationService,
@@ -168,7 +179,7 @@ export class TasksService {
         if (existing.boardId !== boardId) throw idTaken();
         return toTaskDto(existing);
       }
-      const column = await tx.boardColumn.findFirst({ where: { id: input.columnId, boardId, deletedAt: null } });
+      let column = await tx.boardColumn.findFirst({ where: { id: input.columnId, boardId, deletedAt: null } });
       if (!column) throw notFound();
       let parent: TaskRow | null = null;
       if (input.parentTaskId) {
@@ -176,7 +187,7 @@ export class TasksService {
         if (!parent) throw notFound();
         if (parent.parentTaskId) throw invalid('subtask_of_subtask');
         if ((await tx.task.count({ where: { parentTaskId: parent.id, deletedAt: null } })) >= BOARD_LIMITS.subtasksPerTask) throw invalid('too_many_subtasks');
-      } else await this.assertWip(tx, column);
+      }
       if ((await tx.task.count({ where: { boardId, deletedAt: null } })) >= BOARD_LIMITS.tasksPerBoard) throw invalid('too_many_tasks');
       this.assertPosition(input.position);
 
@@ -189,7 +200,17 @@ export class TasksService {
       // One label per family: when several of one are given the last wins (never an error: an offline create must not fail on it).
       const usable = await this.labels.usable(spaceId, tx);
       const asked = [...new Set(input.labelIds ?? [])];
-      const labelIds = normalizeLabelIds(asked, [], usable);
+      let labelIds = normalizeLabelIds(asked, [], usable);
+      // A card made with a label-column label starts in that column, one made in a label column wears its label (a subtask has no column of its own).
+      let viaColumn: string[] = [];
+      if (!parent) {
+        const columns = await this.columnLabels.columns(tx, boardId);
+        const placed = reconcileLabelColumn({ columnId: column.id, labelIds: [] }, { columnId: column.id, labelIds, labelsWin: true }, columns);
+        viaColumn = placed.added;
+        labelIds = placed.labelIds;
+        if (placed.columnId !== column.id) column = columns.find((c) => c.id === placed.columnId) ?? column;
+        await this.assertWip(tx, column);
+      }
       await this.checkAssignees(tx, access, assigneeIds);
       await this.labels.assertUsable(tx, spaceId, labelIds, usable);
       const checklist = input.checklist ?? [];
@@ -223,6 +244,7 @@ export class TasksService {
       });
       await this.access.log(tx, row.id, userId, 'created', { column: column.name });
       for (const dropped of droppedLabelIds(asked, labelIds)) await this.access.log(tx, row.id, userId, 'unlabeled', { labelId: dropped, name: this.labelName(dropped, usable) });
+      for (const added of viaColumn) await this.access.log(tx, row.id, userId, 'labeled', { labelId: added, name: this.labelName(added, usable), viaColumn: true });
       if (parent) {
         await tx.task.update({ where: { id: parent.id }, data: { seq } });
         await this.access.log(tx, parent.id, userId, 'subtask_added', { id: row.id, title });
@@ -287,9 +309,25 @@ export class TasksService {
         if (time(dueAt) !== time(task.dueAt)) data.dueNotifiedAt = null;
         log.push(['dates', { startAt: startAt?.toISOString() ?? null, dueAt: dueAt?.toISOString() ?? null, allDay }]);
       }
-      if (changed.has('completed')) await this.setCompleted(tx, task, !!patch.completed, data, log, seq);
+      // Label columns: the column and the labels are settled together, so what is stored is always consistent.
+      const original = task.labels.map((l) => l.labelId);
+      const state: PlaceState = { columnId: task.columnId, labelIds: [...original], completed: !!task.completedAt, via: new Set() };
+      const columns = !task.parentTaskId && (changed.has('completed') || changed.has('labelIds')) ? await this.columnLabels.columns(tx, task.boardId) : [];
+      if (changed.has('completed')) await this.setCompleted(tx, task, !!patch.completed, data, log, seq, columns, state);
       if (changed.has('assigneeIds')) await this.setAssignees(tx, task, ctx.board, patch.assigneeIds ?? [], userId, log);
-      if (changed.has('labelIds')) await this.setLabels(tx, task, patch.labelIds ?? [], asked.labelIds ?? [], usable, log);
+      if (changed.has('labelIds')) {
+        if (task.parentTaskId) state.labelIds = [...new Set(patch.labelIds ?? [])];
+        else {
+          const placed = reconcileLabelColumn({ columnId: state.columnId, labelIds: state.labelIds }, { labelIds: patch.labelIds ?? [] }, columns);
+          state.labelIds = placed.labelIds;
+          for (const l of [...placed.added, ...placed.removed]) state.via.add(l);
+          if (placed.columnChanged) await this.moveForLabel(tx, task, columns.find((c) => c.id === placed.columnId)!, data, log, seq, state);
+        }
+      }
+      if (changed.has('labelIds') || !sameSet(state.labelIds, original)) {
+        if (!changed.has('labelIds')) data.fieldSeq = { ...(data.fieldSeq as Record<string, number>), labelIds: Number(seq) };
+        await this.storeLabels(tx, task, state.labelIds, asked.labelIds ?? [], state.via, usable.length ? usable : await this.labels.usable(spaceId, tx), log);
+      }
       if (changed.has('checklist')) await this.setChecklist(tx, task, patch.checklist ?? [], log);
 
       await tx.task.update({ where: { id }, data });
@@ -428,11 +466,12 @@ export class TasksService {
 
   // ---------------------------------------------------------------- the parts of an update
 
-  private async setCompleted(tx: Tx, task: TaskRow, completed: boolean, data: Prisma.TaskUncheckedUpdateInput, log: [ActivityKind, Record<string, unknown>][], seq: bigint): Promise<void> {
+  private async setCompleted(tx: Tx, task: TaskRow, completed: boolean, data: Prisma.TaskUncheckedUpdateInput, log: [ActivityKind, Record<string, unknown>][], seq: bigint, ruleColumns: readonly BoardColumn[], state: PlaceState): Promise<void> {
     data.completedAt = completed ? new Date() : null;
+    state.completed = completed;
     log.push([completed ? 'completed' : 'reopened', {}]);
     if (task.parentTaskId) return; // a subtask has no column of its own to be done in
-    const columns = (await tx.boardColumn.findMany({ where: { boardId: task.boardId, deletedAt: null } })).sort(comparePositions);
+    const columns = [...ruleColumns].sort(comparePositions);
     const current = columns.find((c) => c.id === task.columnId);
     let target: BoardColumn | undefined;
     if (completed && current?.kind !== 'done') target = columns.find((c) => c.kind === 'done');
@@ -450,6 +489,36 @@ export class TasksService {
     data.columnId = target.id;
     data.position = await this.settlePosition(tx, { boardId: task.boardId, columnId: target.id, parentTaskId: null }, task.id, positionBetween(last, null), seq);
     log.push(['moved', { from: current?.name ?? null, to: target.name }]);
+    data.fieldSeq = { ...(data.fieldSeq as Record<string, number>), place: Number(seq) };
+    // Landing in a label column adds its label and takes the other label-column labels off; leaving one takes its label off.
+    const placed = reconcileLabelColumn({ columnId: state.columnId, labelIds: state.labelIds }, { columnId: target.id }, columns);
+    state.columnId = target.id;
+    state.labelIds = placed.labelIds;
+    for (const l of [...placed.added, ...placed.removed]) state.via.add(l);
+  }
+
+  /** A change of labels sent the card to another column (rules 3 and 4): to the end of that column, completed or reopened by its kind. */
+  private async moveForLabel(tx: Tx, task: TaskRow, target: BoardColumn, data: Prisma.TaskUncheckedUpdateInput, log: [ActivityKind, Record<string, unknown>][], seq: bigint, state: PlaceState): Promise<void> {
+    await this.assertWip(tx, target, task.id);
+    const from = await tx.boardColumn.findUnique({ where: { id: state.columnId } });
+    const last = (await tx.task.findMany({ where: { columnId: target.id, deletedAt: null, parentTaskId: null, id: { not: task.id } }, select: { id: true, position: true } })).sort(comparePositions).at(-1)?.position ?? null;
+    data.columnId = target.id;
+    data.position = await this.settlePosition(tx, { boardId: task.boardId, columnId: target.id, parentTaskId: null }, task.id, positionBetween(last, null), seq);
+    data.fieldSeq = { ...(data.fieldSeq as Record<string, number>), place: Number(seq) };
+    log.push(['moved', { from: from?.name ?? null, to: target.name, viaLabel: true }]);
+    if (target.kind === 'done' && !state.completed) {
+      data.completedAt = new Date();
+      state.completed = true;
+      data.fieldSeq = { ...(data.fieldSeq as Record<string, number>), completed: Number(seq) };
+      log.push(['completed', {}]);
+    } else if (target.kind !== 'done' && from?.kind === 'done' && state.completed) {
+      data.completedAt = null;
+      state.completed = false;
+      data.fieldSeq = { ...(data.fieldSeq as Record<string, number>), completed: Number(seq) };
+      log.push(['reopened', {}]);
+    }
+    await tx.task.updateMany({ where: { parentTaskId: task.id, deletedAt: null }, data: { columnId: target.id, seq } });
+    state.columnId = target.id;
   }
 
   private async setAssignees(tx: Tx, task: TaskRow, board: BoardAccess, ids: readonly string[], actorId: string, log: [ActivityKind, Record<string, unknown>][]): Promise<void> {
@@ -467,7 +536,7 @@ export class TasksService {
   }
 
   /** `ids` is the normalized set; `asked` what the caller sent (what normalizing dropped is logged too). The activity feed names a child `sprint:01`. */
-  private async setLabels(tx: Tx, task: TaskRow, ids: readonly string[], asked: readonly string[], usable: readonly Label[], log: [ActivityKind, Record<string, unknown>][]): Promise<void> {
+  private async storeLabels(tx: Tx, task: TaskRow, ids: readonly string[], asked: readonly string[], via: ReadonlySet<string>, usable: readonly Label[], log: [ActivityKind, Record<string, unknown>][]): Promise<void> {
     const want = [...new Set(ids)];
     const have = task.labels.map((l) => l.labelId);
     const added = want.filter((i) => !have.includes(i));
@@ -480,8 +549,8 @@ export class TasksService {
     const missing = [...added, ...removed, ...dropped].filter((l) => !known.has(l));
     const extra = missing.length ? await tx.label.findMany({ where: { id: { in: missing } } }) : [];
     const rows = [...usable, ...extra];
-    for (const l of added) log.push(['labeled', { labelId: l, name: this.labelName(l, rows) }]);
-    for (const l of [...removed, ...dropped]) log.push(['unlabeled', { labelId: l, name: this.labelName(l, rows) }]);
+    for (const l of added) log.push(['labeled', { labelId: l, name: this.labelName(l, rows), ...(via.has(l) && { viaColumn: true }) }]);
+    for (const l of [...removed, ...dropped]) log.push(['unlabeled', { labelId: l, name: this.labelName(l, rows), ...(via.has(l) && { viaColumn: true }) }]);
   }
 
   private labelName(id: string, rows: readonly Label[]): string | null {
@@ -567,6 +636,7 @@ export class TasksService {
           const dropLabels = t.labels.filter((l) => !usable.has(l.labelId)).map((l) => l.labelId);
           if (dropLabels.length) await tx.taskLabel.deleteMany({ where: { taskId: t.id, labelId: { in: dropLabels } } });
         }
+        task.labels = task.labels.filter((l) => usable.has(l.labelId));
         if (from !== to) {
           await this.moveBytes(tx, [task, ...subs], from, to);
           // The space it leaves is told, so devices that hold it there drop it.
@@ -578,6 +648,24 @@ export class TasksService {
         await tx.task.updateMany({ where: { parentTaskId: id }, data: { columnId: column.id, seq } });
       }
       data.position = await this.settlePosition(tx, { boardId: target.board.id, columnId: column.id, parentTaskId: null }, id, input.position, seq);
+
+      // Label columns: landing in one adds its label, landing in a plain column takes the label-column labels off.
+      if (column.id !== task.columnId || crossBoard) {
+        const rules = await this.columnLabels.columns(tx, target.board.id);
+        const have = task.labels.map((l) => l.labelId);
+        const placed = reconcileLabelColumn({ columnId: task.columnId, labelIds: have }, { columnId: column.id }, rules);
+        const added = placed.labelIds.filter((l) => !have.includes(l));
+        const removed = have.filter((l) => !placed.labelIds.includes(l));
+        if (added.length || removed.length) {
+          if (added.length) await tx.taskLabel.createMany({ data: added.map((labelId) => ({ taskId: id, labelId })) });
+          if (removed.length) await tx.taskLabel.deleteMany({ where: { taskId: id, labelId: { in: removed } } });
+          data.fieldSeq = { ...(data.fieldSeq as Record<string, number>), labelIds: Number(seq) };
+          const known = await tx.label.findMany({ where: { id: { in: [...added, ...removed] } } });
+          const name = (l: string) => { const row = known.find((k) => k.id === l); return row ? labelFullName(row, known) : null; };
+          for (const l of added) log.push(['labeled', { labelId: l, name: name(l), viaColumn: true }]);
+          for (const l of removed) log.push(['unlabeled', { labelId: l, name: name(l), viaColumn: true }]);
+        }
+      }
 
       if (column.kind === 'done' && !task.completedAt) {
         data.completedAt = new Date();

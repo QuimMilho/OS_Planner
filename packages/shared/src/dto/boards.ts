@@ -25,7 +25,8 @@ export const BOARD_LIMITS = {
   labelNameMax: 40,
   /** Sub-labels one label can have (phase 19). `labelsPerSpace` counts top-level labels only. */
   childrenPerLabel: 100,
-  tabsPerBoard: 20,
+  /** Statuses (default columns) one team or project space can define (phase 26). */
+  statusesPerSpace: 30,
   /** UTF-8 size of a task description (JSON). */
   descriptionBytes: 20_000,
   commentMax: 4000,
@@ -100,6 +101,22 @@ export interface ColumnDto {
   wipLimit: number | null;
   kind: ColumnKind;
   color: string | null;
+  /** Phase 26: the label this column is linked to (a card is in the column exactly while it wears the label); null = a plain column. */
+  labelId: string | null;
+  seq: number;
+  deletedAt: string | null;
+}
+
+/** A default column of a team or project space (phase 26): new boards of the space start with these. */
+export interface SpaceStatusDto {
+  id: string;
+  spaceId: string;
+  name: string;
+  kind: ColumnKind;
+  color: string | null;
+  labelId: string | null;
+  wipLimit: number | null;
+  position: string;
   seq: number;
   deletedAt: string | null;
 }
@@ -160,17 +177,6 @@ export interface LabelDto {
   deletedAt: string | null;
 }
 
-/** A shared tab of a board: a saved label filter (phase 19). The label may belong to a space above the board's. */
-export interface BoardTabDto {
-  id: string;
-  boardId: string;
-  spaceId: string;
-  labelId: string;
-  position: string;
-  seq: number;
-  deletedAt: string | null;
-}
-
 export interface TaskCommentDto {
   id: string;
   taskId: string;
@@ -219,8 +225,6 @@ export interface BoardDetailDto {
   tasks: TaskDto[];
   /** The labels usable on this board: the space's own and the inheritable ones above it. */
   labels: LabelDto[];
-  /** The shared tabs of the board, in order (phase 19). */
-  tabs: BoardTabDto[];
   members: BoardMemberDto[];
   /** What the person may do on the board (decimal string of the permission bit field). */
   permissions: string;
@@ -261,6 +265,8 @@ export const createColumnSchema = z.object({
   kind: columnKindSchema.optional(),
   wipLimit: z.number().int().min(1).max(BOARD_LIMITS.wipMax).nullable().optional(),
   color: colorSchema.optional(),
+  /** Link the column to a label (phase 26). */
+  labelId: idSchema.nullable().optional(),
 });
 export type CreateColumnInput = z.infer<typeof createColumnSchema>;
 
@@ -271,9 +277,15 @@ export const updateColumnSchema = z
     kind: columnKindSchema,
     wipLimit: z.number().int().min(1).max(BOARD_LIMITS.wipMax).nullable(),
     color: colorSchema,
+    /** Link the column to a label, or unlink it with null (phase 26). */
+    labelId: idSchema.nullable(),
   })
   .partial();
 export type UpdateColumnInput = z.infer<typeof updateColumnSchema>;
+
+/** The columns of a board in their new order: every live column id exactly once (phase 26). */
+export const orderColumnsSchema = z.object({ ids: z.array(idSchema).min(1).max(BOARD_LIMITS.columnsPerBoard) });
+export type OrderColumnsInput = z.infer<typeof orderColumnsSchema>;
 
 /** Deleting a column moves its tasks to another one of the board (required when it has tasks). */
 export const deleteColumnSchema = z.object({ moveTo: idSchema.optional() });
@@ -400,15 +412,47 @@ export interface GroupLabelsResultDto {
   detached: number;
 }
 
-export const createBoardTabSchema = z.object({ id: idSchema.optional(), labelId: idSchema });
-export type CreateBoardTabInput = z.infer<typeof createBoardTabSchema>;
+// ---------------------------------------------------------------- statuses per space (phase 26)
 
-export const updateBoardTabSchema = z.object({ position: positionSchema });
-export type UpdateBoardTabInput = z.infer<typeof updateBoardTabSchema>;
+export const createStatusSchema = z.object({
+  id: idSchema,
+  name: boardName,
+  kind: columnKindSchema.optional(),
+  color: colorSchema.optional(),
+  labelId: idSchema.nullable().optional(),
+  wipLimit: z.number().int().min(1).max(BOARD_LIMITS.wipMax).nullable().optional(),
+  /** Left out = the end of the list. */
+  position: positionSchema.optional(),
+});
+export type CreateStatusInput = z.infer<typeof createStatusSchema>;
 
-/** The tabs of a board in their new order (every live tab id exactly once). */
-export const orderBoardTabsSchema = z.object({ ids: z.array(idSchema).max(BOARD_LIMITS.tabsPerBoard) });
-export type OrderBoardTabsInput = z.infer<typeof orderBoardTabsSchema>;
+export const updateStatusSchema = z
+  .object({
+    name: boardName,
+    kind: columnKindSchema,
+    color: colorSchema,
+    labelId: idSchema.nullable(),
+    wipLimit: z.number().int().min(1).max(BOARD_LIMITS.wipMax).nullable(),
+    position: positionSchema,
+  })
+  .partial();
+export type UpdateStatusInput = z.infer<typeof updateStatusSchema>;
+
+/** The statuses of a space in their new order (every live status id exactly once). */
+export const orderStatusesSchema = z.object({ ids: z.array(idSchema).min(1).max(BOARD_LIMITS.statusesPerSpace) });
+export type OrderStatusesInput = z.infer<typeof orderStatusesSchema>;
+
+/** `POST /api/spaces/:id/statuses/apply`: add the missing statuses to the boards of the space (a dry run only counts). */
+export const applyStatusesSchema = z.object({ dryRun: z.boolean() });
+export type ApplyStatusesInput = z.infer<typeof applyStatusesSchema>;
+
+export interface ApplyStatusesResultDto {
+  /** Boards that get at least one column. */
+  boards: number;
+  columnsAdded: number;
+  /** Boards left alone because they would exceed the columns-per-board limit. */
+  skipped: number;
+}
 
 export const commentContentSchema = z.string().trim().min(1).max(BOARD_LIMITS.commentMax);
 export const createCommentSchema = z.object({ id: idSchema, content: commentContentSchema });

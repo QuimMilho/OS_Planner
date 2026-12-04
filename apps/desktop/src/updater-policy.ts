@@ -1,24 +1,23 @@
-/** What the updater knows about the app when it decides whether a downloaded update may be installed now. */
-export interface InstallContext {
+/** What the shell knows when it decides whether a downloaded update may restart the app on its own. */
+export interface HiddenInstallContext {
+  /** An update is downloaded and waiting. */
+  ready: boolean;
+  /** The window is hidden in the tray (not minimised, not on screen). */
+  hidden: boolean;
+  /** How long the window has been hidden, in milliseconds. */
+  hiddenForMs: number;
   /** The website reported unsaved work, a call or an open dialog. */
   webBusy: boolean;
-  visible: boolean;
-  minimized: boolean;
-  focused: boolean;
-  /** Seconds since the last keyboard or mouse input anywhere on the computer. */
-  idleSeconds: number;
 }
 
-const FIVE_MINUTES = 5 * 60;
-const FIFTEEN_MINUTES = 15 * 60;
+export const HIDDEN_INSTALL_AFTER_MS = 5 * 60_000;
 
 /**
- * A silent update restarts the app, so it only happens when nobody is looking at it: the window is hidden or minimised,
- * or the computer has been left alone for a while. Anything the website says is in progress always wins.
+ * The only time the app restarts without being asked: it lives in the tray, nobody has looked at it for a while, and the
+ * website says nothing is in progress. A visible window never restarts by itself (the person presses Update, or the update is
+ * installed when the app is closed or started), and a busy page always wins.
  */
-export function shouldInstallNow(ctx: InstallContext): boolean {
-  if (ctx.webBusy) return false;
-  if (ctx.minimized || !ctx.visible) return true;
-  if (!ctx.focused && ctx.idleSeconds >= FIVE_MINUTES) return true;
-  return ctx.idleSeconds >= FIFTEEN_MINUTES;
+export function shouldInstallWhileHidden(ctx: HiddenInstallContext): boolean {
+  if (!ctx.ready || !ctx.hidden || ctx.webBusy) return false;
+  return ctx.hiddenForMs >= HIDDEN_INSTALL_AFTER_MS;
 }

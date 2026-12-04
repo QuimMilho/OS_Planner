@@ -3,6 +3,19 @@
 All notable changes to OS_Planner. Versions follow [Semantic Versioning](https://semver.org/); the desktop app updates itself to a
 higher version only.
 
+## Unreleased
+
+### Added
+
+- **Label columns**: a board column can be linked to a label; a card is in the column exactly while it wears the label (moving in adds the label, moving out removes it, giving the label moves the card), also offline and when merging.
+- **Custom label colours** (any `#rrggbb`, with a live chip and a warning when the colour is hard to see on a card) and a **Labels page** for every team and project: search, usage counts, descriptions, inherited labels with a link to where they come from; the statuses live on its second tab.
+- **Reorder columns** by dragging their header (or from the column menu, or `Alt+←/→`); add a column from a status or from a label; a colour field with presets, a custom colour and hex.
+- **Default statuses** for a team or project (*Board settings*): new boards start with them, a project inherits its parent's, and *Apply to existing boards* adds the missing columns.
+
+### Removed
+
+- **Board tabs** (phase 19: a saved label filter shown as tabs, `?tab=`/`?sub=`). Label columns replace them; the `BoardTab` table is dropped by migration `drop_board_tabs` and the routes (`/api/boards/:id/tabs`, `/api/board-tabs/:id`) are gone. An old `?tab=` address still opens the board, with every card.
+
 ## 1.0.0 — the collaboration release (2026-11-27)
 
 From a single-user notebook to a planner for teams. Everything below works in a plain browser; the desktop app and the PWA are the same website.

@@ -225,6 +225,8 @@ describe('accessibility', () => {
       const screens = [
         ['home', '/app', 'app-rail'],
         ['team', `/app/t/${fixture.team.id}`, 'app-rail'],
+        ['labels page (with the colour field)', `/app/t/${fixture.team.id}/labels`, '[data-color-field]'],
+        ['statuses page', `/app/t/${fixture.team.id}/labels?show=statuses`, '[data-statuses-tab]'],
         ['channel', `/app/c/${fixture.channel.id}`, '[data-channel-page]'],
         ['direct message', `/app/dm/${fixture.dm.id}`, '[data-channel-page]'],
         ['board', `/app/b/${fixture.board}`, 'article.card'],

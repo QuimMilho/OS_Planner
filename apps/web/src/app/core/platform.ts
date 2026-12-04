@@ -1,14 +1,40 @@
 import { Injectable, signal } from '@angular/core';
 
-/** Optional bridge the desktop shell exposes. The web app works fully without it. */
+/** What the desktop shell knows about updates (same shape as the shell's own `UpdateState`). */
+export type DesktopUpdateState =
+  | { kind: 'unsupported' }
+  | { kind: 'idle' }
+  | { kind: 'checking' }
+  | { kind: 'downloading'; percent: number }
+  | { kind: 'ready'; version: string }
+  | { kind: 'up-to-date' }
+  | { kind: 'error'; message: string };
+
+export type CloseAction = 'ask' | 'exit' | 'background';
+
+/** Optional bridge the desktop shell exposes. The web app works fully without it (and an older shell lacks the newer members). */
 export interface DesktopBridge {
   isDesktop: true;
   version: string;
   /** The version this install was updated from; set only on the first page load after an update. */
   updatedFrom: string | null;
   platform: string;
-  /** Tells the shell that a restart would cost something (a call, an open dialog, unsaved work), so its silent update waits. Absent in older shells. */
+  /** Tells the shell that a restart would cost something (a call, an open dialog, unsaved work), so its update waits. Absent in older shells. */
   setBusy?(busy: boolean): void;
+  /** Updates download quietly and install when the app quits or starts; `install()` restarts into a downloaded one now. Absent in older shells. */
+  updates?: {
+    state(): DesktopUpdateState;
+    onState(callback: (state: DesktopUpdateState) => void): () => void;
+    check(): Promise<DesktopUpdateState>;
+    install(): Promise<void>;
+  };
+  /** What the close button does. Absent in older shells. */
+  closeAction?: {
+    get(): CloseAction;
+    set(value: CloseAction): void;
+  };
+  /** False when the desktop has no notification area (some Linux desktops), so "keep running in the background" cannot work. */
+  trayAvailable?: boolean;
   /** Opens the native "Save as" dialog and writes the file. Returns false if the user cancelled. */
   saveFile(data: ArrayBuffer, suggestedName: string): Promise<boolean>;
   onMenuCommand(callback: (command: string) => void): void;
