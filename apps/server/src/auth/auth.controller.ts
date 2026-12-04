@@ -4,12 +4,16 @@ import type { Request, Response } from 'express';
 import {
   forgotPasswordSchema,
   loginSchema,
+  mfaChallengeOnlySchema,
+  mfaVerifySchema,
+  passkeyLoginSchema,
   registerSchema,
   resetPasswordSchema,
   verifyEmailSchema,
   type AuthResponse,
   type LoginInput,
   type MediaTokenResponse,
+  type MfaVerifyInput,
   type RegisterInput,
 } from '@os-planner/shared';
 import type { z } from 'zod';
@@ -23,6 +27,7 @@ import {
   REFRESH_TTL_MS,
 } from './auth.constants.js';
 import { AuthService, type ClientContext, type Session } from './auth.service.js';
+import { MfaService } from './mfa/mfa.service.js';
 import { Authz } from '../common/authz.js';
 
 const strict = { default: { limit: 10, ttl: 60_000 } };
@@ -31,6 +36,7 @@ const strict = { default: { limit: 10, ttl: 60_000 } };
 export class AuthController {
   constructor(
     private readonly auth: AuthService,
+    private readonly mfa: MfaService,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -80,6 +86,63 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse> {
     return this.respond(res, await this.auth.login(body.email, body.password, this.ctx(req)));
+  }
+
+  /** The second step of signing in: the answer (authenticator code, email code, passkey, recovery code) to the challenge `login` gave. */
+  @Public()
+  @Throttle(strict)
+  @HttpCode(200)
+  @Authz({ scope: 'secret', note: 'the challenge from a right password is the key; unknown, expired, used, out of tries and wrong answers all answer 401 mfa_invalid' })
+  @Post('mfa/verify')
+  async mfaVerify(
+    @Body({ schema: mfaVerifySchema }) body: MfaVerifyInput,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponse> {
+    return this.respond(res, await this.auth.completeMfa(body, this.ctx(req)));
+  }
+
+  /** Mails the sign-in code (the person must have turned the email step on). */
+  @Public()
+  @Throttle(strict)
+  @HttpCode(204)
+  @Authz({ scope: 'secret', note: 'the challenge is the key; a code can be asked again after a minute (429 mfa_cooldown)' })
+  @Post('mfa/email')
+  async mfaEmail(@Body({ schema: mfaChallengeOnlySchema }) body: z.infer<typeof mfaChallengeOnlySchema>): Promise<void> {
+    await this.mfa.sendEmailCode(body.challenge);
+  }
+
+  /** The WebAuthn request for the passkeys of the account a challenge belongs to. */
+  @Public()
+  @Throttle(strict)
+  @HttpCode(200)
+  @Authz({ scope: 'secret', note: 'the challenge is the key' })
+  @Post('mfa/passkey/options')
+  mfaPasskeyOptions(@Body({ schema: mfaChallengeOnlySchema }) body: z.infer<typeof mfaChallengeOnlySchema>): Promise<unknown> {
+    return this.mfa.passkeyOptionsFor(body.challenge);
+  }
+
+  /** Signing in with a passkey and nothing else: the browser's request (and a signed challenge to bring back). */
+  @Public()
+  @Throttle(strict)
+  @HttpCode(200)
+  @Authz({ scope: 'public', note: 'nothing is stored; the challenge is signed and short-lived' })
+  @Post('passkey/options')
+  passkeyOptions(): Promise<{ options: unknown; challenge: string }> {
+    return this.mfa.passkeyLoginOptions();
+  }
+
+  @Public()
+  @Throttle(strict)
+  @HttpCode(200)
+  @Authz({ scope: 'secret', note: 'the signed challenge and a valid assertion of a registered passkey; anything else answers 401 mfa_invalid' })
+  @Post('passkey/login')
+  async passkeyLogin(
+    @Body({ schema: passkeyLoginSchema }) body: z.infer<typeof passkeyLoginSchema>,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponse> {
+    return this.respond(res, await this.auth.passkeyLogin(body.challenge, body.credential, this.ctx(req)));
   }
 
   @Public()

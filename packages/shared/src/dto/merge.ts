@@ -107,6 +107,11 @@ export function dtoValue(entity: MergeEntity, dto: Record<string, unknown>, key:
 export function fieldValue(entity: MergeEntity, field: string, source: Record<string, unknown>, from: 'patch' | 'dto', keysIn?: readonly string[]): unknown {
   const keys = keysOfField(entity, field).filter((k) => (from === 'patch' ? source[k] !== undefined : keysIn ? keysIn.includes(k) : true));
   const read = (k: string) => (from === 'dto' ? dtoValue(entity, source, k) : source[k]);
+  // A label set has no order (the server sorts it, a device may not): compare it sorted.
+  if (entity === 'task' && field === 'labelIds') {
+    const v = read(field);
+    return Array.isArray(v) ? [...(v as string[])].sort() : v;
+  }
   if (keys.length === 1 && keys[0] === field) return read(field);
   if (field === 'completed') return read('completed');
   return Object.fromEntries(keys.map((k) => [k, read(k)]));

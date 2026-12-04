@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import argon2 from 'argon2';
-import type { AuthResponse, Locale, MediaTokenResponse, RegisterInput } from '@os-planner/shared';
+import type { AuthResponse, Locale, MediaTokenResponse, MfaVerifyInput, RegisterInput } from '@os-planner/shared';
 import { ENV, type Env } from '../config/env.js';
 import { newId, randomToken, sha256Hex } from '../common/crypto.js';
 import { MailService } from '../mail/mail.service.js';
@@ -30,6 +30,7 @@ import {
 } from './auth.constants.js';
 import { isCommonPassword } from './common-passwords.js';
 import { TokenService } from './token.service.js';
+import { MfaService } from './mfa/mfa.service.js';
 
 export interface ClientContext {
   userAgent: string | null;
@@ -56,6 +57,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly tokens: TokenService,
+    private readonly mfa: MfaService,
     private readonly mail: MailService,
     private readonly quota: QuotaService,
     private readonly spaces: SpacesService,
@@ -105,13 +107,29 @@ export class AuthService {
     const hash = user?.passwordHash ?? (await this.dummyHash);
     const ok = await argon2.verify(hash, password).catch(() => false);
     if (!user || !ok) throw new UnauthorizedException('invalid_credentials');
+    // only now, with the right password, does the answer say that a second step exists (401 mfa_required, with a challenge)
+    await this.mfa.challengeFor(user);
     await this.claimJoins(user.id); // teams created for this address wait for a verified sign-in
     return this.issueSession(user, ctx);
   }
 
+  /** The second step of a sign-in: the answer to a challenge from `login`. */
+  async completeMfa(input: MfaVerifyInput, ctx: ClientContext): Promise<Session> {
+    const { user, amr } = await this.mfa.verify(input.challenge, input);
+    await this.claimJoins(user.id);
+    return this.issueSession(user, ctx, newId(), amr);
+  }
+
+  /** Signing in with a passkey alone (it holds the device and the person's own check: both factors). */
+  async passkeyLogin(challenge: string, credential: Record<string, unknown>, ctx: ClientContext): Promise<Session> {
+    const user = await this.mfa.passkeyLogin(challenge, credential);
+    await this.claimJoins(user.id);
+    return this.issueSession(user, ctx, newId(), ['passkey']);
+  }
+
   // ---------------------------------------------------------------- sessions
 
-  private async issueSession(user: User, ctx: ClientContext, familyId = newId()): Promise<Session> {
+  private async issueSession(user: User, ctx: ClientContext, familyId = newId(), amr: string[] = ['pwd']): Promise<Session> {
     const refreshToken = randomToken();
     await this.prisma.refreshToken.create({
       data: {
@@ -122,14 +140,15 @@ export class AuthService {
         expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
         userAgent: ctx.userAgent?.slice(0, 255) ?? null,
         ip: ctx.ip?.slice(0, 45) ?? null,
+        amr,
       },
     });
-    return { response: await this.authResponse(user, familyId), refreshToken };
+    return { response: await this.authResponse(user, familyId, amr), refreshToken };
   }
 
-  private async authResponse(user: User, sessionId: string): Promise<AuthResponse> {
+  private async authResponse(user: User, sessionId: string, amr: string[]): Promise<AuthResponse> {
     return {
-      accessToken: await this.tokens.signAccess(user.id, sessionId),
+      accessToken: await this.tokens.signAccess(user.id, sessionId, ACCESS_TTL_SECONDS, amr),
       expiresIn: ACCESS_TTL_SECONDS,
       user: toUserDto(user, this.env, await this.quota.userQuota(user.id), await this.spaces.personalSpaceId(user.id)),
     };
@@ -162,6 +181,7 @@ export class AuthService {
     if (!user) throw new UnauthorizedException('no_session');
     await this.claimJoins(user.id);
 
+    const amr = Array.isArray(row.amr) ? (row.amr as string[]) : null;
     const refreshToken = randomToken();
     const childId = newId();
     await this.prisma.$transaction(async (tx) => {
@@ -181,10 +201,12 @@ export class AuthService {
           expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
           userAgent: ctx.userAgent?.slice(0, 255) ?? row.userAgent,
           ip: ctx.ip?.slice(0, 45) ?? row.ip,
+          // how the person signed in stays with the login through every refresh
+          ...(amr ? { amr } : {}),
         },
       });
     });
-    return { response: await this.authResponse(user, row.familyId), refreshToken };
+    return { response: await this.authResponse(user, row.familyId, amr ?? ['pwd']), refreshToken };
   }
 
   async logout(rawToken: string | undefined): Promise<void> {
@@ -204,6 +226,7 @@ export class AuthService {
   }
 
   async mediaToken(userId: string): Promise<MediaTokenResponse> {
+    await this.mfa.assertEnrolled(userId); // MFA_REQUIRED=all: no media access until a second factor is set up
     return { token: await this.tokens.signMedia(userId), expiresIn: MEDIA_TTL_SECONDS };
   }
 

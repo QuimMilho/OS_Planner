@@ -103,33 +103,33 @@ Tick a phase only when its **Definition of done** (see [overview.md](overview.md
 
 Added 2026-11-28 (after the first production deployment): fixes and extras requested by the project owner.
 
-- [ ] **Phase 18**: [Navigation and channel-ordering fixes](phase-18.md)
+- [x] **Phase 18**: [Navigation and channel-ordering fixes](phase-18.md)
   - [ ] the rail lights one item only: Home is no longer selected on DMs or Discovery (`NavContext.section`, `aria-current`)
   - [ ] voice channels can be dragged (with the people under them); drop positions are exact (also with voice off)
   - [ ] categories can be reordered
   - [ ] tests: web e2e (rail, drag voice, drag category), server reorder with a voice channel and a category
-- [ ] **Phase 19**: [Board label tabs and exclusive sub-labels](phase-19.md)
-  - [ ] sub-labels (`sprint:01` under `sprint`): one level, child in the parent's space, exclusive per family, two-part chip
-  - [ ] shared board tabs from labels, sub-tabs (All, each child, None), address and device memory, Board and List views
-  - [ ] "group labels named `parent:value`" tool (dry run first); list grouping by family
-  - [ ] offline: label sets normalized (never rejected), sorted in the merge, tabs synced (Dexie v10)
-  - [ ] tests: shared, server (+ two migrations), web e2e
+- [x] **Phase 19**: [Board label tabs and exclusive sub-labels](phase-19.md)
+  - [x] sub-labels (`sprint:01` under `sprint`): one level, child in the parent's space, exclusive per family, two-part chip
+  - [x] shared board tabs from labels, sub-tabs (All, each child, None), address and device memory, Board and List views
+  - [x] "group labels named `parent:value`" tool (dry run first); list grouping by family
+  - [x] offline: label sets normalized (never rejected), sorted in the merge, tabs synced (Dexie v10)
+  - [x] tests: shared, server (+ two migrations), web e2e
 - [ ] **Phase 20**: [Voice sound effects](phase-20.md)
-  - [ ] CC0 sound files (join, leave, stream start/stop, mute, deafen, moderation, connection), lazy and offline
-  - [ ] per-device settings: volume, a switch per group, preview; respects speaker and deafen
-  - [ ] no double join sound on reconnect or move
-  - [ ] tests: web e2e with the real media server (`os-planner:sound` event log), bundle check
+  - [ ] CC0 sound files (join, leave, stream start/stop, mute, moderation, connection) + `CREDITS.md`: **missing**, the nine files named in `voice-sounds.ts` still have to be added to `apps/web/public/sounds/` (`node scripts/check-bundle.mjs` lists what is missing); the lazy service-worker group is done
+  - [x] per-device settings: volume, a switch per group, preview; respects speaker and deafen
+  - [x] no double join sound on reconnect or move (in the code; proved by the media-server e2e below)
+  - [ ] tests: unit (gate, stored settings) and the Settings e2e pass; the three real-media e2e (`voice sounds` in `voice.e2e.mjs`) are written but were **not run** (`docker start` of the LiveKit container hung); bundle check passes except for the missing files
   - [ ] manual: headset and non-default speaker
-- [ ] **Phase 21**: [Camera backgrounds](phase-21.md)
-  - [ ] blur (light/strong), preset images, own images (on the device only)
-  - [ ] self-hosted MediaPipe model and WASM, `'wasm-unsafe-eval'` in the CSP (server, e2e harness, README, nginx gzip)
-  - [ ] live preview in Settings, menu on the call bar, failure falls back to plain camera
-  - [ ] tests: server CSP, web e2e with a fake camera, bundle check
+- [x] **Phase 21**: [Camera backgrounds](phase-21.md)
+  - [x] blur (light/strong), preset images, own images (on the device only)
+  - [x] self-hosted MediaPipe model and WASM, `'wasm-unsafe-eval'` in the CSP (server, e2e harness, README, nginx gzip)
+  - [x] live preview in Settings, menu on the call bar, failure falls back to plain camera
+  - [x] tests: server CSP, web e2e with a fake camera (real media server, real segmentation), bundle check
   - [ ] manual: real webcam and the Electron shell
-- [ ] **Phase 22**: [Multi-factor authentication](phase-22.md)
-  - [ ] TOTP (authenticator app), email code, passkeys (second factor and passwordless), recovery codes
-  - [ ] login challenge, `amr` on sessions, lockout and security emails
-  - [ ] `MFA_REQUIRED=off|admins|all`; team policy masks elevated permissions for members without a strong factor
-  - [ ] Settings → Security, admin reset, enrollment screen
-  - [ ] tests: shared (RFC vectors, permission mask), server (+ migration, authz), web e2e (virtual authenticator)
+- [x] **Phase 22**: [Multi-factor authentication](phase-22.md)
+  - [x] TOTP (authenticator app), email code, passkeys (second factor and passwordless), recovery codes
+  - [x] login challenge, `amr` on sessions, lockout and security emails
+  - [x] `MFA_REQUIRED=off|admins|all`; team policy masks elevated permissions for members without a strong factor
+  - [x] Settings → Security, admin reset, enrollment screen
+  - [x] tests: shared (RFC vectors, permission mask), server (+ migration, authz), web e2e (virtual authenticator)
   - [ ] manual: real authenticator app and hardware key; Windows Hello, macOS and Linux behaviour in the desktop app

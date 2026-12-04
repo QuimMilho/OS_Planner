@@ -24,7 +24,8 @@ import { QuotaService } from '../quota/quota.service.js';
 import { PermissionService } from '../spaces/permission.service.js';
 import { idTaken, invalid, notFound } from '../tree/tree.error.js';
 import { BoardEvents } from './board-events.js';
-import { TASK_INCLUDE, toBoardDto, toColumnDto, toTaskDto, taskBytes } from './board-views.js';
+import { BoardTabsService } from './board-tabs.service.js';
+import { TASK_INCLUDE, toBoardDto, toBoardTabDto, toColumnDto, toLabelDto, toTaskDto, taskBytes } from './board-views.js';
 import { LabelsService } from './labels.service.js';
 
 const DEFAULT_COLUMNS = [
@@ -45,6 +46,7 @@ export class BoardsService {
     private readonly quota: QuotaService,
     private readonly labels: LabelsService,
     private readonly events: BoardEvents,
+    private readonly tabs: BoardTabsService,
   ) {}
 
   // ---------------------------------------------------------------- reading
@@ -61,17 +63,19 @@ export class BoardsService {
   async detail(userId: string, id: string): Promise<BoardDetailDto> {
     const access = await this.perms.requireBoard(userId, id);
     if (access.board.deletedAt) throw notFound();
-    const [columns, tasks, labels, members] = await Promise.all([
+    const [columns, tasks, labels, members, tabs] = await Promise.all([
       this.prisma.boardColumn.findMany({ where: { boardId: id, deletedAt: null } }),
       this.prisma.task.findMany({ where: { boardId: id, deletedAt: null }, include: TASK_INCLUDE }),
       this.labels.usable(access.board.spaceId),
       this.membersOf(access.board, access.chat?.teamId ?? null, userId),
+      this.prisma.boardTab.findMany({ where: { boardId: id, deletedAt: null } }),
     ]);
     return {
       board: toBoardDto(access.board),
       columns: columns.sort(byPosition).map(toColumnDto),
       tasks: tasks.map(toTaskDto).sort(byPosition),
-      labels: labels.map((l) => ({ id: l.id, spaceId: l.spaceId, name: l.name, color: l.color, description: l.description, inheritable: l.inheritable, seq: Number(l.seq), deletedAt: null })),
+      labels: labels.map(toLabelDto),
+      tabs: tabs.sort(byPosition).map(toBoardTabDto),
       members,
       permissions: permissionsToString(access.perms),
     };
@@ -210,6 +214,7 @@ export class BoardsService {
         columnMap.set(c.id, cid);
         await tx.boardColumn.create({ data: { id: cid, boardId: copy.id, spaceId, name: c.name, position: c.position, kind: c.kind, wipLimit: c.wipLimit, color: c.color, seq } });
       }
+      await this.tabs.copy(tx, id, copy.id, spaceId, seq);
       if (canTasks) {
         const tasks = await tx.task.findMany({ where: { boardId: id, deletedAt: null }, include: TASK_INCLUDE });
         const idMap = new Map(tasks.map((t) => [t.id, newId()]));

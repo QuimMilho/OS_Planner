@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import type { Room, Track, TrackProcessor } from 'livekit-client';
+import type { LocalVideoTrack, Room, Track, TrackProcessor } from 'livekit-client';
 import {
   VOICE_EVENTS,
   VOICE_LIMITS,
@@ -15,7 +15,11 @@ import { Notify } from '../core/notify';
 import { RealtimeService } from '../core/realtime';
 import { ChatStore } from './chat-store';
 import { Features } from './features';
+import { BACKGROUND_CAPTURE, type BackgroundKind } from './voice-background-ids';
+import { VoiceBackground, reasonOf } from './voice-background';
 import { VoicePrefs } from './voice-prefs';
+import { SOUND_GROUPS, type SoundGroup, type SoundId } from './voice-sound-ids';
+import type { VoiceSounds } from './voice-sounds';
 
 type LiveKit = typeof import('livekit-client');
 
@@ -37,6 +41,8 @@ export interface VoiceTile {
   quality: VoiceQualityLevel;
   cameraTrack: Track | null;
   screenTrack: Track | null;
+  /** What is really behind the person in the picture that is sent (only known for the local tile). */
+  background: BackgroundKind;
 }
 
 /** Why a join did not work, as a translation key. */
@@ -118,6 +124,7 @@ export class VoiceService {
   private readonly router = inject(Router);
   private readonly features = inject(Features);
   readonly prefs = inject(VoicePrefs);
+  private readonly bg = inject(VoiceBackground);
 
   readonly state = signal<VoiceState>('idle');
   readonly channelId = signal<string | null>(null);
@@ -126,6 +133,8 @@ export class VoiceService {
   readonly muted = signal(false);
   readonly deafened = signal(false);
   readonly cameraOn = signal(false);
+  /** The background that is in effect on the camera being sent ("none" when it was switched off or could not start). */
+  readonly background = signal<BackgroundKind>('none');
   readonly sharing = signal(false);
   /** The token let the person publish these (false: the control is off). */
   readonly canSpeak = signal(false);
@@ -155,6 +164,12 @@ export class VoiceService {
   private retries = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private joining: Promise<boolean> | null = null;
+  private sounds: VoiceSounds | null = null;
+  private soundsLoad: Promise<VoiceSounds | null> | null = null;
+  /** This join already played its "you are in" sound: a retry after a lost connection must not play it again. */
+  private announced = false;
+  /** The connection is lost and the "lost" sound was played: the next "back" sound is due. */
+  private lost = false;
 
   constructor() {
     // An app update's reload would drop the call, so it waits (registered from here so the voice code stays out of the first load).
@@ -182,12 +197,17 @@ export class VoiceService {
   join(channelId: string): Promise<boolean> {
     if (this.channelId() === channelId && this.state() !== 'idle')
       return this.joining ?? Promise.resolve(true);
+    // the click is the user gesture that lets the sounds play: wake them up now, load them once
+    void this.loadSounds().then((s) => s?.unlock());
     this.joining = this.start(channelId).finally(() => (this.joining = null));
     return this.joining;
   }
 
   private async start(channelId: string): Promise<boolean> {
-    await this.leave();
+    // switching channels (or being moved) is one new "you joined" sound, not a leave and a join
+    await this.leave(true);
+    this.announced = false;
+    this.lost = false;
     this.left = false;
     this.retries = 0;
     this.channelId.set(channelId);
@@ -233,6 +253,7 @@ export class VoiceService {
       this.state.set('connected');
       this.retries = 0;
       this.refresh();
+      await this.announce();
       await this.startMicrophone(token.canSpeak);
       return true;
     } catch {
@@ -249,10 +270,14 @@ export class VoiceService {
   }
 
   /** Leaves the call (if in one). */
-  async leave(): Promise<void> {
+  async leave(silent = false): Promise<void> {
     this.left = true;
     clearTimeout(this.retryTimer);
     const room = this.room;
+    // before dispose(), which removes the room's listeners and resets what the sounds look at
+    if (!silent && this.announced) this.play('self_leave');
+    this.announced = false;
+    this.lost = false;
     this.dispose();
     this.channelId.set(null);
     this.state.set('idle');
@@ -269,6 +294,7 @@ export class VoiceService {
     this.audioHost = null;
     this.tiles.set([]);
     this.cameraOn.set(false);
+    this.background.set('none');
     this.sharing.set(false);
     this.deafened.set(false);
     this.muted.set(false);
@@ -311,6 +337,13 @@ export class VoiceService {
   private wire(room: Room, lk: LiveKit): void {
     const E = lk.RoomEvent;
     const refresh = () => this.refresh();
+    const screen = (source: unknown) => source === lk.Track.Source.ScreenShare;
+    room.on(E.ParticipantConnected, () => this.play('other_join'));
+    room.on(E.ParticipantDisconnected, () => this.play('other_leave'));
+    room.on(E.TrackPublished, (pub) => screen(pub.source) && this.play('stream_start'));
+    room.on(E.TrackUnpublished, (pub) => screen(pub.source) && this.play('stream_stop'));
+    room.on(E.LocalTrackPublished, (pub) => screen(pub.source) && this.play('self_stream_start'));
+    room.on(E.LocalTrackUnpublished, (pub) => screen(pub.source) && this.play('self_stream_stop'));
     for (const e of [
       E.ParticipantConnected,
       E.ParticipantDisconnected,
@@ -338,10 +371,14 @@ export class VoiceService {
       this.refresh();
     });
     room.on(E.AudioPlaybackStatusChanged, () => this.audioBlocked.set(!room.canPlaybackAudio));
-    room.on(E.Reconnecting, () => this.state.set('reconnecting'));
+    room.on(E.Reconnecting, () => {
+      this.state.set('reconnecting');
+      this.connectionLost();
+    });
     room.on(E.Reconnected, () => {
       this.state.set('connected');
       this.refresh();
+      this.connectionBack();
     });
     room.on(E.MediaDevicesError, (e) => {
       if (this.denied(e)) this.blocked.set('mic');
@@ -362,6 +399,9 @@ export class VoiceService {
     this.dispose();
     if (this.left || !channelId) return;
     if (FINAL.has(reason)) {
+      if (this.announced && reason !== 'CLIENT_INITIATED') this.play('disconnected');
+      this.announced = false;
+      this.lost = false;
       this.channelId.set(null);
       this.state.set('idle');
       if (reason !== 'CLIENT_INITIATED') this.notify.info('voice.ended');
@@ -369,6 +409,7 @@ export class VoiceService {
     }
     // The connection broke (network, the media server restarted): come back with a new token, a few times.
     this.state.set('reconnecting');
+    this.connectionLost();
     if (this.retries >= 3) {
       this.channelId.set(null);
       this.state.set('idle');
@@ -428,11 +469,13 @@ export class VoiceService {
           quality: p.connectionQuality as VoiceQualityLevel,
           cameraTrack: p.getTrackPublication(S.Camera)?.track ?? null,
           screenTrack: p.getTrackPublication(S.ScreenShare)?.track ?? null,
+          background: p === room.localParticipant && p.isCameraEnabled ? this.background() : 'none',
         } satisfies VoiceTile;
       }),
     );
     this.quality.set(room.localParticipant.connectionQuality as VoiceQualityLevel);
     this.cameraOn.set(room.localParticipant.isCameraEnabled);
+    if (!room.localParticipant.isCameraEnabled && this.background() !== 'none') this.background.set('none');
     this.sharing.set(room.localParticipant.isScreenShareEnabled);
     this.audioBlocked.set(!room.canPlaybackAudio);
     this.permissions();
@@ -458,7 +501,10 @@ export class VoiceService {
   async toggleMute(): Promise<void> {
     const room = this.room;
     if (!room || !this.canSpeak() || this.modMuted()) return;
-    await this.setMute(!this.muted());
+    const before = this.muted();
+    await this.setMute(!before);
+    // only a click is announced (not push to talk, and not the microphone going off with deafen)
+    if (this.muted() !== before) this.play(before ? 'unmute' : 'mute');
   }
 
   private async setMute(muted: boolean): Promise<void> {
@@ -479,6 +525,7 @@ export class VoiceService {
   async toggleDeafen(): Promise<void> {
     const on = !this.deafened();
     this.deafened.set(on);
+    this.play(on ? 'deafen' : 'undeafen');
     for (const el of this.audioHost?.querySelectorAll('audio,video') ?? [])
       (el as HTMLMediaElement).muted = on;
     if (on) {
@@ -495,11 +542,67 @@ export class VoiceService {
     const room = this.room;
     if (!room || !this.canVideo()) return;
     try {
-      await room.localParticipant.setCameraEnabled(!this.cameraOn());
+      if (this.cameraOn()) await room.localParticipant.setCameraEnabled(false);
+      else await this.startCamera(room);
       this.blocked.set(null);
     } catch (e) {
       this.blocked.set(this.denied(e) ? 'camera' : null);
       if (!this.denied(e)) this.notify.error('voice.cameraFailed');
+    }
+    this.refresh();
+  }
+
+  /**
+   * Starts the camera with the chosen background already on it, so nobody ever sees the unprocessed picture first. If the background cannot
+   * run (no model, no WebGL, out of memory) the camera starts without it and the person is told why; nothing is retried.
+   */
+  private async startCamera(room: Room): Promise<void> {
+    const pref = this.prefs.data().background;
+    let processor: Awaited<ReturnType<VoiceBackground['create']>> = null;
+    if (pref.kind !== 'none') {
+      try {
+        processor = await this.bg.create(pref);
+      } catch (e) {
+        this.backgroundFailed(e);
+      }
+    }
+    if (processor) {
+      try {
+        await room.localParticipant.setCameraEnabled(true, { processor, resolution: { ...BACKGROUND_CAPTURE } });
+        this.background.set(pref.kind);
+        return;
+      } catch (e) {
+        await processor.destroy().catch(() => undefined);
+        if (this.denied(e)) throw e;
+        // The camera itself may be fine: go on without the background.
+        this.backgroundFailed(e);
+      }
+    }
+    this.background.set('none');
+    await room.localParticipant.setCameraEnabled(true);
+  }
+
+  private backgroundFailed(e: unknown): void {
+    this.background.set('none');
+    this.notify.error('voice.background.failed', { reason: reasonOf(e) });
+  }
+
+  /** The camera of this call, if it is on. */
+  private cameraVideoTrack(): LocalVideoTrack | null {
+    const room = this.room;
+    const lk = this.lk;
+    if (!room || !lk) return null;
+    return (room.localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track as LocalVideoTrack | undefined) ?? null;
+  }
+
+  /** The background was changed (Settings, the call bar): applies it to the running camera, without republishing and without a gap. */
+  async applyBackground(): Promise<void> {
+    const track = this.cameraVideoTrack();
+    if (!track || !this.cameraOn()) return;
+    try {
+      this.background.set(await this.bg.apply(track, this.prefs.data().background));
+    } catch (e) {
+      this.backgroundFailed(e);
     }
     this.refresh();
   }
@@ -530,6 +633,9 @@ export class VoiceService {
     } catch {
       /* a device that went away: the call keeps the one it has */
     }
+    // The processor follows the camera when it is restarted; if it did not, the choice is applied again.
+    const track = this.cameraVideoTrack();
+    if (track && this.cameraOn() && this.prefs.data().background.kind !== 'none' && !track.getProcessor()) await this.applyBackground();
     await this.applyGain();
   }
 
@@ -592,20 +698,72 @@ export class VoiceService {
     }
   }
 
+  // ---------------------------------------------------------------- sounds
+
+  /** The sounds are their own chunk, fetched with the first join. */
+  private loadSounds(): Promise<VoiceSounds | null> {
+    return (this.soundsLoad ??= import('./voice-sounds')
+      .then((m) => {
+        const read = () => ({
+          sounds: this.prefs.data().sounds,
+          speakerId: this.prefs.data().speakerId,
+        });
+        return (this.sounds = new m.VoiceSounds(read, () => this.deafened()));
+      })
+      .catch(() => {
+        this.soundsLoad = null;
+        return null;
+      }));
+  }
+
+  private play(id: SoundId): void {
+    this.sounds?.play(id);
+  }
+
+  /** "You are in": once per join, not again when a lost connection comes back. */
+  private async announce(): Promise<void> {
+    await this.loadSounds();
+    if (this.announced) return this.connectionBack();
+    this.announced = true;
+    this.play('self_join');
+  }
+
+  private connectionLost(): void {
+    if (this.lost || !this.announced) return;
+    this.lost = true;
+    this.play('disconnected');
+  }
+
+  private connectionBack(): void {
+    if (!this.lost) return;
+    this.lost = false;
+    this.play('reconnected');
+  }
+
+  /** The ▶ button of a group in Settings. */
+  async previewSound(group: SoundGroup): Promise<void> {
+    const sounds = await this.loadSounds();
+    sounds?.unlock();
+    sounds?.preview(SOUND_GROUPS[group].preview);
+  }
+
   // ---------------------------------------------------------------- moderators
 
   private async moderated(e: VoiceModeratedEvent): Promise<void> {
     if (e.channelId !== this.channelId()) return;
     if (e.action === 'mute') {
+      this.play('moderated');
       this.mutedBy.set(e.byName);
       this.modMuted.set(true);
       this.muted.set(true);
       this.notify.info('voice.mutedBy', { name: e.byName });
     } else if (e.action === 'unmute') {
+      this.play('moderated');
       this.mutedBy.set(null);
       this.modMuted.set(false);
       this.notify.info('voice.unmutedBy', { name: e.byName });
     } else if (e.action === 'move' && e.toChannelId) {
+      this.play('moderated');
       const onPage = this.router.url.startsWith(`/app/v/${e.channelId}`);
       this.notify.info('voice.movedBy', { name: e.byName });
       if ((await this.join(e.toChannelId)) && onPage)

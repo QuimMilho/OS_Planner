@@ -1,6 +1,12 @@
-import { CdkDrag, CdkDropList, CdkDropListGroup, type CdkDragDrop } from '@angular/cdk/drag-drop';
+import {
+  CdkDrag,
+  CdkDragHandle,
+  CdkDropList,
+  CdkDropListGroup,
+  type CdkDragDrop,
+} from '@angular/cdk/drag-drop';
 import { NgTemplateOutlet } from '@angular/common';
-import { Component, computed, inject, input, signal } from '@angular/core';
+import { Component, Directive, Injector, computed, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
@@ -21,7 +27,10 @@ import { Dialogs } from '../../shared/dialogs';
 interface DropData {
   group: Group;
   parentId: string | null;
+  /** What is on screen in this list, in order (the CDK's `currentIndex` counts exactly these). */
   items: ChannelRow[];
+  /** The list of a group's categories: only categories go in, and no channel does. */
+  ofCategories: boolean;
 }
 
 interface Group {
@@ -34,6 +43,9 @@ interface Group {
   /** Channels that sit in no category, then the categories with theirs. */
   loose: ChannelRow[];
   looseDrop: DropData;
+  categoryDrop: DropData;
+  /** Ids of every list of channels of this group (the loose one and each open category's): they are connected one to another. */
+  listIds: string[];
   categories: { category: ChannelRow; channels: ChannelRow[]; drop: DropData }[];
 }
 
@@ -44,6 +56,15 @@ const byPosition = (a: ChannelRow, b: ChannelRow): number =>
  * The channels of a team in its sidebar: the team's own, then each project's under its name, with categories that fold,
  * a bold name and a count for what is unread, and (for people who manage channels) "new channel" and drag and drop.
  */
+/**
+ * Hands out the injector of the element it sits on. The rows are drawn from one `<ng-template>` that is declared outside every
+ * `cdkDropList`, so without this their `cdkDrag` finds no list around it and a drag never ends in a drop.
+ */
+@Directive({ selector: '[listInjector]', exportAs: 'listInjector' })
+class ListInjector {
+  readonly injector = inject(Injector);
+}
+
 @Component({
   selector: 'app-channel-list',
   imports: [
@@ -55,6 +76,8 @@ const byPosition = (a: ChannelRow, b: ChannelRow): number =>
     CdkDropListGroup,
     CdkDropList,
     CdkDrag,
+    CdkDragHandle,
+    ListInjector,
   ],
   template: `
     <div cdkDropListGroup data-channel-list>
@@ -110,16 +133,49 @@ const byPosition = (a: ChannelRow, b: ChannelRow): number =>
         <div
           class="list"
           cdkDropList
+          listInjector
+          #li="listInjector"
+          [id]="g.listIds[0]"
+          [cdkDropListConnectedTo]="g.listIds"
           [cdkDropListData]="g.looseDrop"
           (cdkDropListDropped)="dropped($event)"
           [cdkDropListDisabled]="!g.canManage"
+          [cdkDropListEnterPredicate]="canEnter"
         >
           @for (c of g.loose; track c.id) {
-            <ng-container *ngTemplateOutlet="row; context: { $implicit: c, g: g }" />
+            <ng-container
+              *ngTemplateOutlet="row; context: { $implicit: c, g: g }; injector: li.injector"
+            />
           }
         </div>
+        <div
+          class="cats"
+          cdkDropList
+          [cdkDropListData]="g.categoryDrop"
+          (cdkDropListDropped)="dropped($event)"
+          [cdkDropListDisabled]="!g.canManage"
+          [cdkDropListEnterPredicate]="canEnter"
+          data-category-list
+        >
         @for (cat of g.categories; track cat.category.id) {
-          <div class="cat" [attr.data-category]="cat.category.name">
+          <div
+            class="cat-block"
+            cdkDrag
+            [cdkDragData]="cat.category"
+            [cdkDragDisabled]="!g.canManage"
+            [attr.data-category]="cat.category.name"
+          >
+          <div class="cat">
+            @if (g.canManage) {
+              <span
+                class="grip"
+                cdkDragHandle
+                role="img"
+                [attr.aria-label]="'channel.moveCategory' | transloco"
+                data-category-handle
+                ><mat-icon aria-hidden="true">drag_indicator</mat-icon></span
+              >
+            }
             <button
               type="button"
               class="cat-head"
@@ -146,16 +202,25 @@ const byPosition = (a: ChannelRow, b: ChannelRow): number =>
             <div
               class="list"
               cdkDropList
+              listInjector
+              #li="listInjector"
+              [id]="'cl-cat-' + cat.category.id"
+              [cdkDropListConnectedTo]="g.listIds"
               [cdkDropListData]="cat.drop"
               (cdkDropListDropped)="dropped($event)"
               [cdkDropListDisabled]="!g.canManage"
+              [cdkDropListEnterPredicate]="canEnter"
             >
               @for (c of cat.channels; track c.id) {
-                <ng-container *ngTemplateOutlet="row; context: { $implicit: c, g: g }" />
+                <ng-container
+              *ngTemplateOutlet="row; context: { $implicit: c, g: g }; injector: li.injector"
+            />
               }
             </div>
           }
+          </div>
         }
+        </div>
         @if (!g.loose.length && !g.categories.length) {
           <p class="muted none">
             {{ (g.canManage ? 'channel.noneManage' : 'channel.none') | transloco }}
@@ -167,6 +232,13 @@ const byPosition = (a: ChannelRow, b: ChannelRow): number =>
     <ng-template #row let-c let-g="g">
       @if (c.kind === 'voice') {
         @if (features.voice()) {
+          <div
+            class="voice-item"
+            cdkDrag
+            [cdkDragData]="c"
+            [cdkDragDisabled]="!g.canManage"
+            data-voice-item
+          >
           <div
             class="row voice"
             [class.active]="c.id === voice.channelId()"
@@ -200,6 +272,7 @@ const byPosition = (a: ChannelRow, b: ChannelRow): number =>
               }
             </div>
           }
+          </div>
         }
       } @else {
       <div
@@ -291,6 +364,25 @@ const byPosition = (a: ChannelRow, b: ChannelRow): number =>
     }
     .list {
       min-height: 4px;
+    }
+    .cat-block {
+      display: block;
+    }
+    .grip {
+      display: grid;
+      place-items: center;
+      color: var(--text-dim);
+      opacity: 0.55;
+      cursor: grab;
+    }
+    .grip mat-icon {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+    }
+    .cat-block:hover .grip,
+    .grip:focus-visible {
+      opacity: 1;
     }
     .cat {
       display: flex;
@@ -455,6 +547,8 @@ export class ChannelList {
     const team = this.teams.teamById().get(teamId);
     if (!team) return [];
     const rows = this.chat.channelsOfTeam(teamId);
+    const voiceOn = this.features.voice();
+    const closed = this.closed();
     const spaces: { spaceId: string; title: string | null; projectId: string | null }[] = [
       { spaceId: team.spaceId, title: null, projectId: null },
     ];
@@ -471,15 +565,23 @@ export class ChannelList {
       );
       // a project with nothing to show and nothing the person can add is left out
       if (s.projectId && !mine.length && !canManage) continue;
+      // with voice off the voice rows are not drawn, so they must not be in what a drop counts either
+      const shown = (c: ChannelRow): boolean =>
+        c.kind !== 'category' && (c.kind !== 'voice' || voiceOn);
       const categories = mine.filter((c) => c.kind === 'category').sort(byPosition);
-      const loose = mine.filter((c) => c.kind !== 'category' && !c.parentId).sort(byPosition);
+      const loose = mine.filter((c) => shown(c) && !c.parentId).sort(byPosition);
       const group = { ...s, canManage, loose, categories: [] } as unknown as Group;
-      group.looseDrop = { group, parentId: null, items: loose };
+      group.listIds = [`cl-loose-${s.spaceId}`];
+      group.looseDrop = { group, parentId: null, items: loose, ofCategories: false };
+      group.categoryDrop = { group, parentId: null, items: categories, ofCategories: true };
       group.categories = categories.map((category) => {
-        const channels = mine
-          .filter((c) => c.parentId === category.id && c.kind !== 'category')
-          .sort(byPosition);
-        return { category, channels, drop: { group, parentId: category.id, items: channels } };
+        if (!closed.has(category.id)) group.listIds.push(`cl-cat-${category.id}`);
+        const channels = mine.filter((c) => c.parentId === category.id && shown(c)).sort(byPosition);
+        return {
+          category,
+          channels,
+          drop: { group, parentId: category.id, items: channels, ofCategories: false },
+        };
       });
       out.push(group);
     }
@@ -534,7 +636,15 @@ export class ChannelList {
     }
   }
 
-  /** Dropping a channel somewhere: it takes the category of the list it landed in and a position between its new neighbours. */
+  /** A channel only goes into a list of channels and a category only among the categories, in the space it came from. */
+  protected readonly canEnter = (drag: CdkDrag<ChannelRow>, drop: CdkDropList<DropData>): boolean => {
+    const moved = drag.data;
+    const target = drop.data;
+    if (!moved || !target) return false;
+    return (moved.kind === 'category') === target.ofCategories && moved.spaceId === target.group.spaceId;
+  };
+
+  /** Dropping a channel (or a category) somewhere: it takes the category of the list it landed in and a position between its new neighbours. */
   protected async dropped(event: CdkDragDrop<DropData>): Promise<void> {
     const target = event.container.data;
     const moved = event.item.data as ChannelRow | undefined;

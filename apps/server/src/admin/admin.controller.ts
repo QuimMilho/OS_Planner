@@ -35,6 +35,7 @@ import { TeamsService } from '../teams/teams.service.js';
 import { AdminGuard } from './admin.guard.js';
 import { AdminService } from './admin.service.js';
 import { Authz } from '../common/authz.js';
+import { MfaService } from '../auth/mfa/mfa.service.js';
 
 type QuotaParams = z.infer<typeof adminQuotaParamsSchema>;
 
@@ -54,6 +55,7 @@ export class AdminController {
     private readonly realtime: RealtimeServer,
     private readonly collab: CollabServer,
     private readonly collabStats: CollabService,
+    private readonly mfa: MfaService,
   ) {}
 
   /** Connections and rooms of the instance that answers, and what the gateway has dropped or refused. */
@@ -113,6 +115,16 @@ export class AdminController {
     @Body({ schema: createTeamSchema }) body: CreateTeamInput,
   ): Promise<AdminTeamDto> {
     return this.teams.adminCreate(body, admin.id);
+  }
+
+  /** Somebody lost their authenticator and recovery codes: remove every second factor, end every login, tell them by email. */
+  @HttpCode(204)
+  @Post('users/:id/mfa/reset')
+  async resetMfa(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', { schema: idSchema }) id: string,
+  ): Promise<void> {
+    await this.mfa.adminReset(id, admin.id);
   }
 
   @HttpCode(204)

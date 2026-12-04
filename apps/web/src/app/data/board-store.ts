@@ -1,17 +1,19 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, Injector, computed, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { BOARD_EVENTS, comparePositions, hasPermission, Permission, permissionsFromString, positionBetween } from '@os-planner/shared/lite';
+import { BOARD_EVENTS, comparePositions, hasPermission, naturalCompare, normalizeLabelIds, Permission, permissionsFromString, positionBetween } from '@os-planner/shared/lite';
 import type {
   BoardDetailDto,
   BoardDto,
   BoardMemberDto,
   BoardPermissionsDto,
+  BoardTabDto,
   ColumnDto,
   CreateBoardInput,
   CreateColumnInput,
   CreateLabelInput,
   DeleteColumnInput,
+  GroupLabelsResultDto,
   LabelDto,
   TaskDocDto,
   TaskDto,
@@ -65,6 +67,8 @@ export class BoardStore {
   readonly columns = liveSignal(this.dbs, (d) => d.columns.toArray(), [] as ColumnDto[]);
   readonly tasks = liveSignal(this.dbs, (d) => d.tasks.toArray(), [] as TaskDto[]);
   readonly labels = liveSignal(this.dbs, (d) => d.labels.toArray(), [] as LabelDto[]);
+  /** The shared label tabs of the boards (phase 19), tombstones included. */
+  readonly tabs = liveSignal(this.dbs, (d) => d.boardTabs.toArray(), [] as BoardTabDto[]);
   private readonly perms = liveSignal(
     this.dbs,
     async (d) => ((await d.meta.get(PERMS_KEY))?.value ?? { boards: {}, spaces: {} }) as BoardPermissionsDto,
@@ -79,6 +83,7 @@ export class BoardStore {
   readonly liveBoards = computed(() => this.boards().filter((b) => !b.deletedAt));
   readonly boardById = computed(() => new Map(this.boards().map((b) => [b.id, b])));
   readonly taskById = computed(() => new Map(this.tasks().map((t) => [t.id, t])));
+  readonly labelById = computed(() => new Map(this.labels().map((l) => [l.id, l])));
   readonly userId = computed(() => this.auth.userId() ?? '');
   private readonly personalSpace = computed(() => this.auth.user()?.personalSpaceId ?? '');
 
@@ -89,6 +94,7 @@ export class BoardStore {
     this.rt.on<TaskDto | { seq?: number }>(BOARD_EVENTS.taskMoved).subscribe((p) => void this.onTask(p));
     this.rt.on<TaskDto | { seq?: number }>(BOARD_EVENTS.taskDeleted).subscribe((p) => void this.onTask(p));
     this.rt.on<{ board?: BoardDto; columns?: ColumnDto[] }>(BOARD_EVENTS.boardUpdated).subscribe((p) => void this.onBoard(p));
+    for (const name of [BOARD_EVENTS.tabCreated, BOARD_EVENTS.tabUpdated, BOARD_EVENTS.tabDeleted]) this.rt.on<BoardTabDto | { seq?: number }>(name).subscribe((p) => void this.onTab(p));
   }
 
   // ------------------------------------------------------------------ reading
@@ -115,7 +121,20 @@ export class BoardStore {
     return this.tasks().filter((t) => t.boardId === boardId && !t.deletedAt);
   }
 
-  /** The labels a board may use: its space's own, and the inheritable ones of the spaces above it. */
+  /** The live tabs of a board, in order (phase 19). */
+  tabsOf(boardId: string): BoardTabDto[] {
+    return this.tabs()
+      .filter((t) => t.boardId === boardId && !t.deletedAt)
+      .sort(comparePositions);
+  }
+
+  /** The name a label is shown with: `sprint:01` for a sub-label, the plain name otherwise. */
+  labelName(l: LabelDto): string {
+    const parent = l.parentId ? this.labelById().get(l.parentId) : undefined;
+    return parent ? `${parent.name}:${l.name}` : l.name;
+  }
+
+  /** The labels a board may use: its space's own, and the inheritable ones of the spaces above it. A parent comes before its children. */
   labelsFor(spaceId: string): LabelDto[] {
     const above = new Set<string>();
     const place = this.teams.placeOfSpace(spaceId);
@@ -123,9 +142,22 @@ export class BoardStore {
       above.add(place.team.spaceId);
       for (const p of place.projects) above.add(p.spaceId);
     }
-    return this.labels()
-      .filter((l) => !l.deletedAt && (l.spaceId === spaceId || (above.has(l.spaceId) && l.inheritable)))
-      .sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
+    const usable = this.labels().filter((l) => !l.deletedAt && (l.spaceId === spaceId || (above.has(l.spaceId) && l.inheritable)));
+    const byId = new Map(usable.map((l) => [l.id, l]));
+    const family = (l: LabelDto) => (l.parentId ? (byId.get(l.parentId)?.name ?? l.name) : l.name);
+    return usable.sort(
+      (a, b) =>
+        family(a).localeCompare(family(b)) ||
+        (a.parentId ?? a.id).localeCompare(b.parentId ?? b.id) ||
+        Number(!!a.parentId) - Number(!!b.parentId) ||
+        naturalCompare(a.name, b.name) ||
+        (a.id < b.id ? -1 : 1),
+    );
+  }
+
+  /** The label set a task would end up with (one per family, see normalizeLabelIds): what the server will store too. */
+  normalizedLabels(spaceId: string, wanted: readonly string[], current: readonly string[]): string[] {
+    return normalizeLabelIds(wanted, current, this.labelsFor(spaceId));
   }
 
   /** Who may be assigned on a board: the people the server listed as able to see it (the person alone on a personal board). */
@@ -184,11 +216,14 @@ export class BoardStore {
       throw p;
     }
     const db = this.dbs.db;
-    await db.transaction('rw', [db.boards, db.columns, db.tasks, db.labels, db.outbox, db.meta], async () => {
+    await db.transaction('rw', [db.boards, db.columns, db.tasks, db.labels, db.boardTabs, db.outbox, db.meta], async () => {
       const protectedIds = new Set((await db.outbox.toArray()).map((o) => ('id' in o.op ? o.op.id : '')));
       await db.boards.put(detail.board);
       await db.columns.bulkPut(detail.columns);
       await db.labels.bulkPut(detail.labels);
+      // the detail lists the live tabs: a tab missing from it is gone
+      await db.boardTabs.where('boardId').equals(id).delete();
+      await db.boardTabs.bulkPut(detail.tabs ?? []);
       await db.tasks.bulkPut(detail.tasks.filter((t) => !protectedIds.has(t.id)));
       await db.meta.put({ key: MEMBERS_PREFIX + id, value: detail.members });
       const perms = ((await db.meta.get(PERMS_KEY))?.value ?? { boards: {}, spaces: {} }) as BoardPermissionsDto;
@@ -302,6 +337,41 @@ export class BoardStore {
     });
   }
 
+  // ---- tabs (online: managers only, like the other board settings)
+
+  addTab(boardId: string, labelId: string): Promise<BoardTabDto> {
+    return this.call(async () => {
+      const tab = await firstValueFrom(this.http.post<BoardTabDto>(`/api/boards/${boardId}/tabs`, { id: uuidv7(), labelId }));
+      await this.dbs.db.boardTabs.put(tab);
+      return tab;
+    });
+  }
+
+  removeTab(id: string): Promise<void> {
+    return this.call(async () => {
+      await firstValueFrom(this.http.delete(`/api/board-tabs/${id}`));
+      const row = await this.dbs.db.boardTabs.get(id);
+      if (row) await this.dbs.db.boardTabs.put({ ...row, deletedAt: new Date().toISOString() });
+    });
+  }
+
+  /** Puts the tabs of a board in the given order (every live tab once). */
+  orderTabs(boardId: string, ids: string[]): Promise<void> {
+    return this.call(async () => {
+      const tabs = await firstValueFrom(this.http.put<BoardTabDto[]>(`/api/boards/${boardId}/tabs/order`, { ids }));
+      await this.dbs.db.boardTabs.bulkPut(tabs);
+    });
+  }
+
+  /** Turns labels named `parent:value` into sub-labels (`dryRun` only counts what would happen). */
+  groupLabels(spaceId: string, dryRun: boolean): Promise<GroupLabelsResultDto> {
+    return this.call(async () => {
+      const res = await firstValueFrom(this.http.post<GroupLabelsResultDto>(`/api/spaces/${spaceId}/labels/group`, { dryRun }));
+      if (!dryRun) this.sync(); // labels were renamed and moved, tasks lost labels
+      return res;
+    });
+  }
+
   createLabel(spaceId: string, input: Omit<CreateLabelInput, 'id'>): Promise<LabelDto> {
     return this.call(async () => {
       const label = await firstValueFrom(this.http.post<LabelDto>(`/api/spaces/${spaceId}/labels`, { id: uuidv7(), ...input }));
@@ -323,10 +393,18 @@ export class BoardStore {
     return this.call(async () => {
       await firstValueFrom(this.http.delete(`/api/labels/${id}`));
       const db = this.dbs.db;
-      const row = await db.labels.get(id);
-      if (row) await db.labels.put({ ...row, deletedAt: new Date().toISOString() });
-      await db.tasks.toCollection().modify((t) => {
-        if (t.labelIds.includes(id)) t.labelIds = t.labelIds.filter((l) => l !== id);
+      const stamp = new Date().toISOString();
+      // a parent takes its children with it, and the tabs that point at any of them
+      const gone = new Set([id, ...this.labels().filter((l) => l.parentId === id).map((l) => l.id)]);
+      await db.transaction('rw', db.labels, db.tasks, db.boardTabs, async () => {
+        for (const goneId of gone) {
+          const row = await db.labels.get(goneId);
+          if (row) await db.labels.put({ ...row, deletedAt: stamp });
+        }
+        await db.tasks.toCollection().modify((t) => {
+          if (t.labelIds.some((l) => gone.has(l))) t.labelIds = t.labelIds.filter((l) => !gone.has(l));
+        });
+        await db.boardTabs.filter((t) => gone.has(t.labelId) && !t.deletedAt).modify({ deletedAt: stamp });
       });
       this.sync();
     });
@@ -383,6 +461,7 @@ export class BoardStore {
     const position = this.positionAt(board.id, columnId, Number.MAX_SAFE_INTEGER, parent?.id ?? null);
     const id = uuidv7();
     const allDay = extra.allDay ?? false;
+    const labelIds = this.normalizedLabels(board.spaceId, [...new Set(extra.labelIds ?? [])], []);
     const row: TaskDto = {
       id,
       boardId: board.id,
@@ -398,7 +477,7 @@ export class BoardStore {
       allDay,
       completedAt: !parent && column.kind === 'done' ? now : extra.completed ? now : null,
       assigneeIds: extra.assigneeIds ?? [],
-      labelIds: extra.labelIds ?? [],
+      labelIds: labelIds,
       checklist: extra.checklist ?? [],
       commentCount: 0,
       attachmentCount: 0,
@@ -424,7 +503,7 @@ export class BoardStore {
       ...(extra.dueAt ? { dueAt: extra.dueAt } : {}),
       ...(extra.allDay ? { allDay: true } : {}),
       ...(extra.assigneeIds?.length ? { assigneeIds: extra.assigneeIds } : {}),
-      ...(extra.labelIds?.length ? { labelIds: extra.labelIds } : {}),
+      ...(labelIds.length ? { labelIds } : {}),
       ...(extra.checklist?.length ? { checklist: extra.checklist } : {}),
     } as never);
     return row;
@@ -446,7 +525,9 @@ export class BoardStore {
     if (patch.allDay !== undefined && patch.startAt === undefined && next.startAt) next.startAt = next.allDay ? allDayDate(next.startAt) : next.startAt;
     if (patch.allDay !== undefined && patch.dueAt === undefined && next.dueAt) next.dueAt = next.allDay ? allDayDate(next.dueAt) : next.dueAt;
     if (patch.assigneeIds !== undefined) next.assigneeIds = [...new Set(patch.assigneeIds)];
-    if (patch.labelIds !== undefined) next.labelIds = [...new Set(patch.labelIds)];
+    // One label per family: the device shows what the server will store (and the op carries that set).
+    const labelIds = patch.labelIds !== undefined ? this.normalizedLabels(row.spaceId, [...new Set(patch.labelIds)], row.labelIds) : undefined;
+    if (labelIds) next.labelIds = labelIds;
     if (patch.checklist !== undefined) next.checklist = patch.checklist.map((c) => ({ ...c, text: c.text.trim() })).sort(comparePositions);
     let moved: { columnId: string; position: string } | null = null;
     if (patch.completed !== undefined && patch.completed !== !!row.completedAt) {
@@ -467,7 +548,7 @@ export class BoardStore {
       await db.tasks.put(next);
       if (moved) await db.tasks.where('parentTaskId').equals(id).modify({ columnId: moved.columnId });
     });
-    await this.outbox.enqueue({ opId: uuidv7(), type: 'task.update', id, ...patch } as never);
+    await this.outbox.enqueue({ opId: uuidv7(), type: 'task.update', id, ...patch, ...(labelIds ? { labelIds } : {}) } as never);
   }
 
   /** Moves a task to a column (and a place in it), on this board or another; refused here when the column is full. */
@@ -538,6 +619,12 @@ export class BoardStore {
     });
   }
 
+  private async onTab(p: BoardTabDto | { seq?: number }): Promise<void> {
+    // The room of the board sends the row; the room of the space sends only where and what changed.
+    if (!p || !('labelId' in p) || !this.dbs.current()) return;
+    await this.dbs.db.boardTabs.put(p);
+  }
+
   /** Joins the room of a board for as long as it is open. Returns the function that leaves it. */
   open(boardId: string): () => void {
     return this.rt.join('board', boardId);
@@ -547,8 +634,9 @@ export class BoardStore {
   async dropBoards(ids: string[]): Promise<void> {
     if (!ids.length) return;
     const db = this.dbs.db;
-    await db.transaction('rw', db.boards, db.columns, db.tasks, async () => {
+    await db.transaction('rw', db.boards, db.columns, db.tasks, db.boardTabs, async () => {
       await db.tasks.where('boardId').anyOf(ids).delete();
+      await db.boardTabs.where('boardId').anyOf(ids).delete();
       await db.columns.where('boardId').anyOf(ids).delete();
       await db.boards.bulkDelete(ids);
     });

@@ -69,3 +69,17 @@ None.
 
 ## Definition of done
 See [overview §4.3](overview.md#43-definition-of-done-all-phases).
+
+## Result (2026-12-03)
+Built:
+- `NavContext.inDirectory` and `section` (`team | dms | directory | home`); `rail.ts` reads only `section()`, sets `aria-current="page"` on the lit item, no more `routerLinkActive`.
+- `channel-list.ts`: the voice row and its participant rows sit in one `cdkDrag` (`data-voice-item`); drop data (`items`) is built from what is on screen (voice channels left out when voice is off), so `currentIndex` matches; categories are dragged by a `cdkDragHandle` grip (`data-category-handle`, label `channel.moveCategory`) among the group's categories (`ofCategories` list + `canEnter` predicate: a category never goes into a channel list, a channel never into the category list, nothing crosses spaces).
+- Tests: `chat.test.ts` (voice channel + category reorder, 422, 404, 403), `lit()` checks in `dm.e2e.mjs` and `joining.e2e.mjs`, "channel list drag and drop" in `voice.e2e.mjs`. README line added.
+
+Found by running the e2e (neither was visible from reading the code), both fixed in `channel-list.ts`:
+- **Dragging did not work at all, text channels included.** The rows come from one `<ng-template #row>` declared outside every `cdkDropList`, so their `cdkDrag` found no list: the drag started, the row never dropped and no request was sent. Each list now has a `listInjector` directive and the outlet uses `ngTemplateOutlet … ; injector: li.injector`.
+- **Channels could not move into a category.** `CdkDropList` hides the `cdkDropListGroup` from lists nested inside another drop list, and the category lists sit inside the categories' list. The channel lists are now joined with `[id]` + `[cdkDropListConnectedTo]="g.listIds"` (the loose list and each open category's list; `listIds` is rebuilt when a category is collapsed).
+- The CDK decides the place by the direction the pointer last moved in, so the e2e `drag()` arrives from the far side of the target row and presses a small handle in its middle.
+
+Checked on 2026-12-03: `tsc`, `ng build`, `i18n-check`; `chat.test.ts` 40/40; `dm.e2e` 3/3, `joining.e2e` 4/4, `voice.e2e` "channel list drag and drop" and "voice off" (with `E2E_NO_VOICE=1`, so the real-LiveKit tests were skipped).
+Not caused by this phase: `voice.e2e` "voice channels are made and listed…" fails most runs (3 of 4) at the channel settings step (`userLimit` saved as null while `quality` is saved); `channel-settings.ts` was not touched.

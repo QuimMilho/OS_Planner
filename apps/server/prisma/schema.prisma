@@ -35,9 +35,18 @@ model User {
   /// Quiet hours for push and email (see QuietHoursDto), NULL = none.
   quietHours      Json?
   emailVerifiedAt DateTime?
+  /// Two-step sign-in (phase 22): set while the account has any second factor / any strong one (authenticator app or passkey).
+  mfaEnabledAt    DateTime?
+  mfaStrongAt     DateTime?
+  /// Wrong second-step answers in a row; at 10 the second step is locked until mfaLockedUntil.
+  mfaFailures     Int       @default(0)
+  mfaLockedUntil  DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
+  mfaFactors     MfaFactor[]
+  recoveryCodes  RecoveryCode[]
+  mfaChallenges  MfaChallenge[]
   refreshTokens RefreshToken[]
   emailTokens   EmailToken[]
   notebooks     Notebook[]
@@ -87,12 +96,74 @@ model RefreshToken {
   replacedById String?   @db.Char(36)
   userAgent    String?   @db.VarChar(255)
   ip           String?   @db.VarChar(45)
+  /// How the person signed in (["pwd","totp"], ["passkey"]...); NULL = ["pwd"]. Copied to the child on every refresh.
+  amr          Json?
   createdAt    DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([familyId])
+  @@index([expiresAt])
+}
+
+// ---------------------------------------------------------------- two-step sign-in (phase 22)
+
+/// One way to complete a sign-in besides the password.
+model MfaFactor {
+  id           String    @id @db.Char(36)
+  userId       String    @db.Char(36)
+  /// "totp" | "email" | "passkey"
+  kind         String    @db.VarChar(10)
+  name         String    @db.VarChar(60)
+  /// TOTP: the secret, AES-256-GCM (iv.tag.ciphertext, base64url), and which key made it.
+  secretEnc    String?   @db.VarChar(255)
+  keyId        String?   @db.VarChar(16)
+  /// TOTP: the last time step that was accepted (a code works once). Null while the setup is not confirmed.
+  lastStep     BigInt?
+  /// TOTP: false until the person typed a first valid code.
+  confirmed    Boolean   @default(true)
+  /// Passkey: the credential id (base64url, unique across accounts), the COSE public key (base64url), the signature counter, transports.
+  credentialId String?   @unique @db.VarChar(512)
+  publicKey    String?   @db.Text
+  counter      BigInt?
+  transports   Json?
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Single-use backup codes (SHA-256 of the code).
+model RecoveryCode {
+  id       String    @id @db.Char(36)
+  userId   String    @db.Char(36)
+  codeHash String    @db.Char(64)
+  usedAt   DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// A password was right; the second step is pending. The token is only stored as SHA-256.
+model MfaChallenge {
+  id                String    @id @db.Char(36)
+  userId            String    @db.Char(36)
+  tokenHash         String    @unique @db.Char(64)
+  expiresAt         DateTime
+  attempts          Int       @default(0)
+  emailCodeHash     String?   @db.Char(64)
+  emailSentAt       DateTime?
+  webauthnChallenge String?   @db.VarChar(255)
+  usedAt            DateTime?
+  createdAt         DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
   @@index([expiresAt])
 }
 
@@ -413,6 +484,8 @@ model Team {
   allowMemberDMs   Boolean   @default(true)
   /// Whether people with SHARE_NOTEBOOKS may create public (read-only) links to the team's notebooks.
   allowPublicLinks Boolean   @default(false)
+  /// Phase 22: members without an authenticator app or passkey lose the elevated permissions of this team.
+  mfaRequired      Boolean   @default(false)
   /// The team own space. A plain pointer (Space.teamId holds the real foreign key).
   spaceId          String    @unique @db.Char(36)
   createdAt        DateTime  @default(now())
@@ -975,6 +1048,7 @@ model Board {
   space   Space         @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   columns BoardColumn[]
   tasks   Task[]
+  tabs    BoardTab[]
 
   @@index([spaceId, seq])
 }
@@ -1068,12 +1142,37 @@ model Label {
   color       String    @db.VarChar(7)
   description String    @default("") @db.VarChar(200)
   inheritable Boolean   @default(true)
+  /// Phase 19: a sub-label (one level) stores only its value ("01"); it lives in its parent's space.
+  parentId    String?   @db.Char(36)
   seq         BigInt
   deletedAt   DateTime?
 
-  space Space       @relation(fields: [spaceId], references: [id], onDelete: Cascade)
-  tasks TaskLabel[]
+  space    Space       @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  parent   Label?      @relation("LabelChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children Label[]     @relation("LabelChildren")
+  tasks    TaskLabel[]
+  tabs     BoardTab[]
 
+  @@index([spaceId, seq])
+  @@index([parentId])
+}
+
+/// A shared tab of a board: a saved label filter (phase 19). The label may belong to a space above the board's.
+model BoardTab {
+  id        String    @id @db.Char(36)
+  boardId   String    @db.Char(36)
+  /// Same as the board space (every row carries it so sync can filter without a join).
+  spaceId   String    @db.Char(36)
+  labelId   String    @db.Char(36)
+  position  String    @db.VarChar(64)
+  seq       BigInt
+  deletedAt DateTime?
+
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  label Label @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@index([boardId])
+  @@index([labelId])
   @@index([spaceId, seq])
 }
 

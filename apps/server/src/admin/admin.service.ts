@@ -68,6 +68,7 @@ export class AdminService {
           email: u.email,
           displayName: u.displayName,
           emailVerified: u.emailVerifiedAt !== null,
+          mfa: u.mfaEnabledAt !== null,
           createdAt: u.createdAt.toISOString(),
           used: usedBy.get(u.id) ?? 0,
           limit: o?.storageBytes != null ? Number(o.storageBytes) : defaultLimit,

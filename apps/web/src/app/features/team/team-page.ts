@@ -1,3 +1,4 @@
+import { MfaBanner } from './mfa-banner';
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
@@ -19,7 +20,7 @@ type View = 'loading' | 'ready' | 'missing';
  */
 @Component({
   selector: 'app-team-page',
-  imports: [RouterLink, MatButtonModule, MatIconModule, TranslocoPipe, NotFoundPage],
+  imports: [RouterLink, MatButtonModule, MatIconModule, TranslocoPipe, NotFoundPage, MfaBanner],
   template: `
     @switch (view()) {
       @case ('missing') {
@@ -28,6 +29,7 @@ type View = 'loading' | 'ready' | 'missing';
       @case ('ready') {
         @let t = team()!;
         <div class="page" data-team-page>
+          <app-mfa-banner [teamId]="t.id" />
           <header>
             <h1 data-title>{{ project()?.name ?? t.name }}</h1>
             @if (project()?.description ?? t.description; as d) {

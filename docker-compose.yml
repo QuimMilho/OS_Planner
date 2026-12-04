@@ -149,6 +149,11 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-json}
       LOG_REQUESTS: ${LOG_REQUESTS:-true}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
+      MFA_ENCRYPTION_KEY_OLD: ${MFA_ENCRYPTION_KEY_OLD:-}
+      MFA_REQUIRED: ${MFA_REQUIRED:-off}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+      WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-}
     volumes:
       - notes-data:/data
 

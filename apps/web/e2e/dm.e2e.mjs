@@ -23,6 +23,16 @@ after(async () => {
   await stack?.stop();
 });
 
+/** The rail items that are lit (by name), and the ones that say they are the current page: they must be the same single item. */
+async function lit(page) {
+  return page.evaluate(() => {
+    const name = (e) => e.dataset.rail ?? `team:${e.dataset.team}`;
+    const on = [...document.querySelectorAll('app-rail .item.on')].map(name);
+    const current = [...document.querySelectorAll('app-rail [aria-current=page]')].map(name);
+    return JSON.stringify(on) === JSON.stringify(current) ? on : { on, current };
+  });
+}
+
 async function device() {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
   const page = await ctx.newPage();
@@ -98,12 +108,15 @@ describe('direct messages', () => {
       assert.equal((await bob.page.locator('[data-rail-badge=dms]').textContent()).trim(), '1');
 
       // He opens the conversation from the rail: the list shows it with a badge, opening it clears both.
+      assert.deepEqual(await lit(bob.page), ['home']);
       await bob.page.click('[data-rail=dms]');
       await bob.page.waitForSelector('[data-dm-sidebar]');
+      assert.deepEqual(await lit(bob.page), ['dms'], 'only Direct messages is lit on the list');
       const row = bob.page.locator('[data-dm="Alice Writer"]');
       await row.locator('[data-dm-badge]').waitFor();
       await row.click();
       await message(bob.page, 'hello bob').first().waitFor();
+      assert.deepEqual(await lit(bob.page), ['dms'], 'and in a conversation');
       await bob.page.locator('[data-rail-badge=dms]').waitFor({ state: 'detached' });
 
       // His reply reaches Alice at once, without a reload.

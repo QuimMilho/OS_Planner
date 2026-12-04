@@ -5,6 +5,8 @@ import { MatIconModule } from '@angular/material/icon';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { VoiceService } from '../../data/voice-service';
 import { VoicePrefs, type VoicePrefsData } from '../../data/voice-prefs';
+import { BackgroundBlock } from './background-block';
+import { SOUND_GROUPS, SOUND_GROUP_NAMES, soundOn, type SoundGroup } from '../../data/voice-sound-ids';
 
 interface Device {
   id: string;
@@ -14,7 +16,7 @@ interface Device {
 /** Settings → Voice & video: which microphone, camera and speaker, how the voice is treated, push to talk, and a microphone test. */
 @Component({
   selector: 'app-voice-settings',
-  imports: [FormsModule, MatButtonModule, MatIconModule, TranslocoPipe],
+  imports: [FormsModule, MatButtonModule, MatIconModule, TranslocoPipe, BackgroundBlock],
   template: `
     <div class="vs" data-voice-settings>
       @if (!labelled()) {
@@ -55,6 +57,7 @@ interface Device {
           }
         </select>
       </label>
+      <app-background-block />
       @if (speakersSupported) {
         <label>
           {{ 'voice.settings.speaker' | transloco }}
@@ -172,6 +175,52 @@ interface Device {
           <span [style.width.%]="level()"></span>
         </div>
       </div>
+
+      <fieldset class="sounds" data-voice-sounds>
+        <legend>{{ 'voice.settings.sounds.title' | transloco }}</legend>
+        <label>
+          {{ 'voice.settings.sounds.volume' | transloco }}: {{ p().sounds.volume }}%
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            [ngModel]="p().sounds.volume"
+            (ngModelChange)="soundVolume($event)"
+            name="soundVolume"
+            data-field="sound-volume"
+          />
+        </label>
+        @for (g of soundGroups; track g) {
+          <div class="group">
+            <label class="check">
+              <input
+                type="checkbox"
+                [ngModel]="groupOn(g)"
+                (ngModelChange)="setGroup(g, $event)"
+                [name]="'sound-' + g"
+                [attr.data-field]="'sound-' + g"
+              />
+              {{ 'voice.settings.sounds.group.' + g | transloco }}
+            </label>
+            <button
+              mat-icon-button
+              type="button"
+              (click)="preview(g)"
+              [disabled]="p().sounds.volume === 0"
+              [attr.aria-label]="
+                ('voice.settings.sounds.preview' | transloco) +
+                ': ' +
+                ('voice.settings.sounds.group.' + g | transloco)
+              "
+              [attr.data-action]="'sound-preview-' + g"
+            >
+              <mat-icon>play_arrow</mat-icon>
+            </button>
+          </div>
+        }
+        <p class="muted hint">{{ 'voice.settings.sounds.hint' | transloco }}</p>
+      </fieldset>
       <p class="muted hint">{{ 'voice.settings.privacy' | transloco }}</p>
     </div>
   `,
@@ -210,6 +259,25 @@ interface Device {
     .hint {
       margin: -6px 0 0;
       font-size: 12.5px;
+    }
+    .sounds {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .sounds legend {
+      padding: 0 6px;
+      font-size: 13px;
+      color: var(--text-dim);
+    }
+    .sounds .group {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
     .ptt,
     .test {
@@ -284,6 +352,26 @@ export class VoiceSettings implements OnDestroy {
     if (key === 'micId' || key === 'cameraId' || key === 'speakerId')
       void this.voice.applyDevices();
     if (key === 'micId' && this.testing()) void this.startTest();
+  }
+
+  protected readonly soundGroups = SOUND_GROUP_NAMES;
+
+  protected soundVolume(v: number): void {
+    this.prefs.set('sounds', { ...this.p().sounds, volume: Number(v) });
+  }
+
+  protected groupOn(group: SoundGroup): boolean {
+    return SOUND_GROUPS[group].ids.every((id) => soundOn(this.p().sounds, id));
+  }
+
+  protected setGroup(group: SoundGroup, on: boolean): void {
+    const events = { ...this.p().sounds.events };
+    for (const id of SOUND_GROUPS[group].ids) events[id] = on;
+    this.prefs.set('sounds', { ...this.p().sounds, events });
+  }
+
+  protected preview(group: SoundGroup): void {
+    void this.voice.previewSound(group);
   }
 
   protected volume(v: number): void {

@@ -71,7 +71,9 @@ export class PreviewService {
       held = role.isEveryone ? new Set() : new Set([role.id]);
     }
 
-    const input = this.perms.buildInput(team.team, team.roles, held, userForInput, chain);
+    // a role is shown as it grants; a person as it stands today (without a strong factor the team's requirement applies)
+    const strong = subjectKind === 'member' ? (await this.perms.strongOf(this.prisma, [subjectId])).has(subjectId) : true;
+    const input = this.perms.buildInput(team.team, team.roles, held, userForInput, chain, strong);
     const explanation = explainPermissions(input);
     return {
       subject: { kind: subjectKind, id: subjectId, name },

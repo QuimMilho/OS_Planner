@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { Component, OnInit, inject, input, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -9,10 +9,13 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
-import { AuthStore, toProblem } from '../../core/auth-store';
+import type { FeaturesDto } from '@os-planner/shared/lite';
+import type { MfaMethod } from '@os-planner/shared';
+import { AuthStore, mfaChallengeOf, toProblem } from '../../core/auth-store';
+import { passkeysSupported, type MfaChallenge } from '../../core/webauthn';
 import { Language } from '../../core/i18n';
 
-const KNOWN_ERRORS = new Set(['invalid_credentials', 'email_taken', 'password_too_common', 'offline', 'invalid_or_expired_token', 'http_429']);
+const KNOWN_ERRORS = new Set(['invalid_credentials', 'email_taken', 'password_too_common', 'offline', 'invalid_or_expired_token', 'http_429', 'mfa_invalid', 'mfa_locked', 'mfa_cooldown']);
 /** Maps a failed request to a translation key. */
 export const errorKey = (e: unknown): string => {
   const code = toProblem(e).code;
@@ -30,36 +33,169 @@ const SHARED = [FormsModule, RouterLink, MatButtonModule, MatFormFieldModule, Ma
     <main class="auth-page">
       <div class="auth-card">
         <a class="brand" routerLink="/"><img src="favicon.svg" alt="" />OS_Planner</a>
-        <h1>{{ 'auth.signIn' | transloco }}</h1>
-        <form (ngSubmit)="submit()" #f="ngForm">
-          <mat-form-field appearance="outline"><mat-label>{{ 'auth.email' | transloco }}</mat-label><input matInput type="email" name="email" [(ngModel)]="email" autocomplete="username" required /></mat-form-field>
-          <mat-form-field appearance="outline"><mat-label>{{ 'auth.password' | transloco }}</mat-label><input matInput type="password" name="password" [(ngModel)]="password" autocomplete="current-password" required /></mat-form-field>
-          @if (error()) { <p class="error" role="alert">{{ error() | transloco }}</p> }
-          <button mat-flat-button type="submit" [disabled]="busy() || f.invalid">{{ 'auth.signIn' | transloco }}</button>
-        </form>
-        <p class="alt"><a routerLink="/forgot-password">{{ 'auth.forgot' | transloco }}</a></p>
-        <p class="alt">{{ 'auth.noAccount' | transloco }} <a routerLink="/register">{{ 'auth.createAccount' | transloco }}</a></p>
+        @if (!step()) {
+          <h1>{{ 'auth.signIn' | transloco }}</h1>
+          <form (ngSubmit)="submit()" #f="ngForm">
+            <mat-form-field appearance="outline"><mat-label>{{ 'auth.email' | transloco }}</mat-label><input matInput type="email" name="email" [(ngModel)]="email" autocomplete="username" required /></mat-form-field>
+            <mat-form-field appearance="outline"><mat-label>{{ 'auth.password' | transloco }}</mat-label><input matInput type="password" name="password" [(ngModel)]="password" autocomplete="current-password" required /></mat-form-field>
+            @if (error()) { <p class="error" role="alert">{{ error() | transloco }}</p> }
+            <button mat-flat-button type="submit" [disabled]="busy() || f.invalid">{{ 'auth.signIn' | transloco }}</button>
+          </form>
+          @if (passkeyOffered()) {
+            <button mat-stroked-button type="button" class="passkey" (click)="withPasskey()" [disabled]="busy()" data-passkey-login><mat-icon>passkey</mat-icon>{{ 'auth.mfa.passkeySignIn' | transloco }}</button>
+          }
+          <p class="alt"><a routerLink="/forgot-password">{{ 'auth.forgot' | transloco }}</a></p>
+          <p class="alt">{{ 'auth.noAccount' | transloco }} <a routerLink="/register">{{ 'auth.createAccount' | transloco }}</a></p>
+        } @else {
+          <h1>{{ 'auth.mfa.title' | transloco }}</h1>
+          <p class="muted" data-mfa-hint>{{ 'auth.mfa.hint.' + method() | transloco }}</p>
+          @if (method() === 'passkey') {
+            <button mat-flat-button type="button" (click)="usePasskey()" [disabled]="busy()" data-mfa-passkey><mat-icon>passkey</mat-icon>{{ 'auth.mfa.usePasskey' | transloco }}</button>
+          } @else {
+            <form (ngSubmit)="verify()" #g="ngForm">
+              @if (method() === 'email' && !sent()) {
+                <button mat-stroked-button type="button" (click)="sendCode()" [disabled]="busy()" data-mfa-send>{{ 'auth.mfa.sendCode' | transloco }}</button>
+              } @else {
+                @if (method() === 'email') { <p class="muted" data-mfa-sent>{{ 'auth.mfa.sent' | transloco }} <a href="#" (click)="$event.preventDefault(); sendCode()">{{ 'auth.mfa.sendAgain' | transloco }}</a></p> }
+                <mat-form-field appearance="outline">
+                  <mat-label>{{ (method() === 'recovery' ? 'auth.mfa.recoveryCode' : 'auth.mfa.code') | transloco }}</mat-label>
+                  <input matInput name="code" [(ngModel)]="code" [attr.inputmode]="method() === 'recovery' ? 'text' : 'numeric'" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required data-mfa-code />
+                </mat-form-field>
+                <button mat-flat-button type="submit" [disabled]="busy() || g.invalid" data-mfa-verify>{{ 'auth.mfa.verify' | transloco }}</button>
+              }
+            </form>
+          }
+          @if (error()) { <p class="error" role="alert" data-mfa-error>{{ error() | transloco }}</p> }
+          @for (m of others(); track m) {
+            <p class="alt"><a href="#" (click)="$event.preventDefault(); choose(m)" [attr.data-mfa-use]="m">{{ 'auth.mfa.use.' + m | transloco }}</a></p>
+          }
+          <p class="alt"><a href="#" (click)="$event.preventDefault(); back()">{{ 'auth.mfa.back' | transloco }}</a></p>
+        }
       </div>
     </main>
+  `,
+  styles: `
+    .passkey { width: 100%; margin-top: 8px; }
   `,
 })
 export class Login {
   private readonly auth = inject(AuthStore);
   private readonly router = inject(Router);
+  private readonly http = inject(HttpClient);
   /** Where to go after signing in (set by the auth guard). */
   readonly returnUrl = input<string>();
   email = '';
   password = '';
+  code = '';
   readonly error = signal('');
   readonly busy = signal(false);
+  /** Set after a right password when the account asks for a second step. */
+  readonly step = signal<MfaChallenge | null>(null);
+  readonly method = signal<MfaMethod>('totp');
+  readonly sent = signal(false);
+  /** Passkeys are offered when the server and the browser both can. */
+  private readonly serverPasskeys = signal(false);
+  readonly passkeyOffered = computed(() => this.serverPasskeys() && passkeysSupported());
+  /** The ways to answer other than the one on screen (a passkey only where the browser can). */
+  readonly others = computed(() => (this.step()?.methods ?? []).filter((m) => m !== this.method() && (m !== 'passkey' || passkeysSupported())));
+
+  constructor() {
+    // this page is shown before anybody is signed in: it asks for what the server can do itself
+    void firstValueFrom(this.http.get<FeaturesDto>('/api/features'))
+      .then((f) => this.serverPasskeys.set(f.mfa.passkey))
+      .catch(() => undefined);
+  }
+
+  private async done(): Promise<void> {
+    const target = this.returnUrl();
+    await this.router.navigateByUrl(target && (target.startsWith('/app') || target.startsWith('/invite/') || target.startsWith('/s/')) ? target : '/app');
+  }
 
   async submit(): Promise<void> {
     this.busy.set(true);
     this.error.set('');
     try {
       await this.auth.login(this.email.trim(), this.password);
-      const target = this.returnUrl();
-      await this.router.navigateByUrl(target && (target.startsWith('/app') || target.startsWith('/invite/') || target.startsWith('/s/')) ? target : '/app');
+      await this.done();
+    } catch (e) {
+      const challenge = mfaChallengeOf(e);
+      if (challenge) {
+        this.password = '';
+        this.step.set(challenge);
+        const first = challenge.methods.find((m) => m !== 'passkey' || passkeysSupported()) ?? 'recovery';
+        this.method.set(first);
+      } else this.error.set(errorKey(e));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  choose(m: MfaMethod): void {
+    this.method.set(m);
+    this.code = '';
+    this.error.set('');
+    this.sent.set(false);
+  }
+
+  back(): void {
+    this.step.set(null);
+    this.code = '';
+    this.error.set('');
+    this.sent.set(false);
+  }
+
+  async sendCode(): Promise<void> {
+    const s = this.step();
+    if (!s) return;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await this.auth.sendEmailCode(s.challenge);
+      this.sent.set(true);
+    } catch (e) {
+      this.error.set(errorKey(e));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async verify(): Promise<void> {
+    const s = this.step();
+    const method = this.method();
+    if (!s || method === 'passkey') return;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await this.auth.completeMfa(s.challenge, method, this.code.trim());
+      await this.done();
+    } catch (e) {
+      this.error.set(errorKey(e));
+      this.code = '';
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async usePasskey(): Promise<void> {
+    const s = this.step();
+    if (!s) return;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      if (await this.auth.completeWithPasskey(s.challenge)) await this.done();
+    } catch (e) {
+      this.error.set(errorKey(e));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** "Sign in with a passkey": no email and no password. */
+  async withPasskey(): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      if (await this.auth.passkeyLogin()) await this.done();
     } catch (e) {
       this.error.set(errorKey(e));
     } finally {

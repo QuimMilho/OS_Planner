@@ -573,6 +573,65 @@ describe('migrating a database that holds data from before', () => {
     expect(Number((await rows<{ n: bigint }>('SELECT COUNT(*) AS n FROM `Notification`'))[0]!.n)).toBe(before);
   });
 
+  it('phase 19: labels get an optional parent (children go with it), and the board tabs start empty', async () => {
+    const count = async (table: string) => Number((await rows<{ n: bigint }>(`SELECT COUNT(*) AS n FROM \`${table}\``))[0]!.n);
+    const [space] = await rows<{ id: string }>('SELECT id FROM `Space` WHERE userId = ?', [alice.id]);
+    const old = randomUUID();
+    await conn.query("INSERT INTO `Label` (id, spaceId, name, color, seq) VALUES (?, ?, 'sprint:01', '#112233', 1)", [old, space!.id]);
+    const labels = await count('Label');
+    await apply(only('label_parent'));
+    expect(await count('Label')).toBe(labels);
+    expect((await rows<{ parentId: string | null }>('SELECT parentId FROM `Label` WHERE id = ?', [old]))[0]).toEqual({ parentId: null }); // existing labels stay top-level
+    const parent = randomUUID();
+    const kid = randomUUID();
+    await conn.query("INSERT INTO `Label` (id, spaceId, name, color, seq) VALUES (?, ?, 'sprint', '#112233', 1)", [parent, space!.id]);
+    await conn.query("INSERT INTO `Label` (id, spaceId, name, color, parentId, seq) VALUES (?, ?, '01', '#112233', ?, 1)", [kid, space!.id, parent]);
+    await expect(conn.query("INSERT INTO `Label` (id, spaceId, name, color, parentId, seq) VALUES (?, ?, 'x', '#112233', ?, 1)", [randomUUID(), space!.id, randomUUID()])).rejects.toThrow(); // the parent must exist
+
+    expect(await count('Board')).toBe(0);
+    await apply(only('board_tabs'));
+    expect(await count('BoardTab')).toBe(0);
+    const board = randomUUID();
+    const tab = randomUUID();
+    await conn.query("INSERT INTO `Board` (id, spaceId, name, position, seq, updatedAt) VALUES (?, ?, 'B', 'a0', 1, NOW(3))", [board, space!.id]);
+    await conn.query("INSERT INTO `BoardTab` (id, boardId, spaceId, labelId, position, seq) VALUES (?, ?, ?, ?, 'a0', 1)", [tab, board, space!.id, kid]);
+    // deleting the parent takes its children and the tabs on them; deleting a board takes its tabs
+    await conn.query('DELETE FROM `Label` WHERE id = ?', [parent]);
+    expect(await count('BoardTab')).toBe(0);
+    await conn.query("INSERT INTO `BoardTab` (id, boardId, spaceId, labelId, position, seq) VALUES (?, ?, ?, ?, 'a0', 1)", [randomUUID(), board, space!.id, old]);
+    await conn.query('DELETE FROM `Board` WHERE id = ?', [board]);
+    expect(await count('BoardTab')).toBe(0);
+    await conn.query('DELETE FROM `Label` WHERE id = ?', [old]);
+  });
+
+  it('phase 22: two-step sign-in starts off for everybody; existing logins, teams and accounts stay as they were', async () => {
+    const count = async (table: string) => Number((await rows<{ n: bigint }>(`SELECT COUNT(*) AS n FROM \`${table}\``))[0]!.n);
+    const users = await count('User');
+    const tokens = await count('RefreshToken');
+    await apply(only('mfa'));
+    expect(await count('User')).toBe(users);
+    expect(await count('RefreshToken')).toBe(tokens);
+    const [u] = await rows<{ mfaEnabledAt: Date | null; mfaStrongAt: Date | null; mfaFailures: number; mfaLockedUntil: Date | null }>(
+      'SELECT mfaEnabledAt, mfaStrongAt, mfaFailures, mfaLockedUntil FROM `User` WHERE id = ?',
+      [alice.id],
+    );
+    expect(u).toEqual({ mfaEnabledAt: null, mfaStrongAt: null, mfaFailures: 0, mfaLockedUntil: null });
+    // a login that predates the claim has none: the code reads that as a password sign-in
+    expect(Number((await rows<{ n: bigint }>('SELECT COUNT(*) AS n FROM `RefreshToken` WHERE amr IS NOT NULL'))[0]!.n)).toBe(0);
+    expect(Number((await rows<{ n: bigint }>('SELECT COUNT(*) AS n FROM `Team` WHERE mfaRequired <> 0'))[0]!.n)).toBe(0);
+    for (const table of ['MfaFactor', 'RecoveryCode', 'MfaChallenge']) expect(await count(table)).toBe(0);
+    // a credential id belongs to one account only
+    const passkey = (credential: string) =>
+      conn.query(
+        "INSERT INTO `MfaFactor` (id, userId, kind, name, credentialId, publicKey, counter, createdAt) VALUES (?, ?, 'passkey', 'k', ?, 'AAAA', 0, NOW(3))",
+        [randomUUID(), alice.id, credential],
+      );
+    await passkey('cred-1');
+    await expect(passkey('cred-1')).rejects.toThrow();
+    // the factors of an account go with it
+    await conn.query('DELETE FROM `MfaFactor` WHERE userId = ?', [alice.id]);
+  });
+
   it('upgrading from the single-user release: sync returns the same data through per-space cursors, and writing goes on', async () => {
     const url = new URL(savedUrl!);
     url.pathname = `/${DB}`;
@@ -627,6 +686,8 @@ describe('migrating a database that holds data from before', () => {
         columns: [],
         tasks: [],
         labels: [],
+        // phase 19: and the shared tabs of the boards
+        tabs: [],
         // phase 13: and so are the events the person may see (none here)
         events: [],
       });

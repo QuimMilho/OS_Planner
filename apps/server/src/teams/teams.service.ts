@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -20,6 +21,7 @@ import {
   type UpdateTeamInput,
 } from '@os-planner/shared';
 import { newId } from '../common/crypto.js';
+import { EventBus } from '../events/event-bus.js';
 import type { Team } from '../generated/prisma/client.js';
 import { PrismaService, type Tx } from '../prisma/prisma.service.js';
 import { MailService } from '../mail/mail.service.js';
@@ -55,6 +57,7 @@ export class TeamsService {
     private readonly audit: AuditService,
     private readonly hierarchy: RoleHierarchy,
     private readonly mail: MailService,
+    private readonly bus: EventBus,
   ) {}
 
   // ---------------------------------------------------------------- for members
@@ -73,6 +76,7 @@ export class TeamsService {
       listingTags: tagsOf(team),
       allowMemberDMs: team.allowMemberDMs,
       allowPublicLinks: team.allowPublicLinks,
+      mfaRequired: team.mfaRequired,
       spaceId: team.spaceId,
       ownerId: team.ownerId,
       isOwner: team.ownerId === userId,
@@ -108,6 +112,11 @@ export class TeamsService {
     if (!hasPermission(access.perms, Permission.MANAGE_TEAM))
       throw new ForbiddenException('forbidden');
     const before = access.team;
+    if (patch.mfaRequired !== undefined && patch.mfaRequired !== before.mfaRequired) {
+      // only the owner decides this, and only an owner who has a strong factor of their own (an owner is never masked: it must be real)
+      if (!access.isOwner) throw new ForbiddenException('forbidden');
+      if (patch.mfaRequired && !(await this.perms.strongOf(this.prisma, [userId])).has(userId)) throw new ConflictException('mfa_owner_required');
+    }
     const team = await this.prisma.$transaction(async (tx) => {
       const row = await tx.team.update({
         where: { id: teamId },
@@ -122,6 +131,7 @@ export class TeamsService {
           ...(patch.listingTags !== undefined && { listingTags: patch.listingTags }),
           ...(patch.allowMemberDMs !== undefined && { allowMemberDMs: patch.allowMemberDMs }),
           ...(patch.allowPublicLinks !== undefined && { allowPublicLinks: patch.allowPublicLinks }),
+          ...(patch.mfaRequired !== undefined && { mfaRequired: patch.mfaRequired }),
         },
       });
       const fields = [
@@ -135,6 +145,7 @@ export class TeamsService {
         'listingTags',
         'allowMemberDMs',
         'allowPublicLinks',
+        'mfaRequired',
       ] as const;
       const changed = fields.filter((f) => !sameValue(before[f], row[f]));
       if (changed.length)
@@ -149,6 +160,11 @@ export class TeamsService {
         });
       return row;
     });
+    if (team.mfaRequired !== before.mfaRequired) {
+      // every member's permissions change at once: tell them, so their screens and rooms follow
+      const members = await this.prisma.teamMember.findMany({ where: { teamId }, select: { userId: true } });
+      await this.bus.publish('permissions.changed', { userIds: members.map((m) => m.userId), teamId });
+    }
     return this.toDto(team, userId, await this.prisma.teamMember.count({ where: { teamId } }));
   }
 
@@ -213,6 +229,8 @@ export class TeamsService {
       isOwner: access.isOwner,
       permissions: permissionsToString(access.perms),
       projects,
+      mfaRequired: access.team.mfaRequired,
+      mfaRestricted: access.team.mfaRequired && !access.isOwner && !access.mfaStrong,
       pendingRequests: hasPermission(access.perms, Permission.MANAGE_MEMBERS)
         ? await this.prisma.joinRequest.count({ where: { teamId, pending: 1 } })
         : 0,

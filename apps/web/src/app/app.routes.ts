@@ -11,6 +11,8 @@ export const routes: Routes = [
   { path: 's/:token', title: 'OS_Planner', loadComponent: () => import('./features/share/public-reader').then((m) => m.PublicReader) },
   { path: 'mail/action', title: 'OS_Planner', loadComponent: () => import('./features/notifications/mail-action').then((m) => m.MailAction) },
   { path: 'verify-email', title: 'OS_Planner', loadComponent: () => import('./features/auth/auth-pages').then((m) => m.VerifyEmail) },
+  // Where a server that requires two-step sign-in sends people who have not set one up yet (see the auth interceptor).
+  { path: 'enroll', title: 'OS_Planner', canActivate: [authGuard], loadComponent: () => import('./features/auth/enroll-page').then((m) => m.EnrollPage) },
   { path: 'forgot-password', title: 'OS_Planner', loadComponent: () => import('./features/auth/auth-pages').then((m) => m.ForgotPassword) },
   { path: 'reset-password', title: 'OS_Planner', loadComponent: () => import('./features/auth/auth-pages').then((m) => m.ResetPassword) },
   {

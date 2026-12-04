@@ -8,6 +8,7 @@ const ISSUER = 'os_planner';
 const AUD_API = 'os_planner-api';
 const AUD_MEDIA = 'os_planner-media';
 const AUD_LINK = 'os_planner-link';
+const AUD_PASSKEY = 'os_planner-passkey';
 
 /** Signs and verifies the short-lived access token and the media token (HS256). */
 @Injectable()
@@ -20,8 +21,8 @@ export class TokenService {
     this.mediaKey = new TextEncoder().encode(env.JWT_MEDIA_SECRET);
   }
 
-  signAccess(userId: string, sessionId: string, ttlSeconds = ACCESS_TTL_SECONDS): Promise<string> {
-    return new SignJWT({ sid: sessionId })
+  signAccess(userId: string, sessionId: string, ttlSeconds = ACCESS_TTL_SECONDS, amr: readonly string[] = ['pwd']): Promise<string> {
+    return new SignJWT({ sid: sessionId, amr })
       .setProtectedHeader({ alg: 'HS256' })
       .setSubject(userId)
       .setIssuer(ISSUER)
@@ -39,7 +40,9 @@ export class TokenService {
         algorithms: ['HS256'],
       });
       if (!payload.sub || typeof payload['sid'] !== 'string') return null;
-      return { id: payload.sub, sessionId: payload['sid'], ...(typeof payload.exp === 'number' ? { expiresAt: payload.exp } : {}) };
+      // a token without the claim (made before phase 22) was a password sign-in
+      const amr = Array.isArray(payload['amr']) && payload['amr'].every((m) => typeof m === 'string') ? (payload['amr'] as string[]) : ['pwd'];
+      return { id: payload.sub, sessionId: payload['sid'], amr, ...(typeof payload.exp === 'number' ? { expiresAt: payload.exp } : {}) };
     } catch {
       return null;
     }
@@ -74,6 +77,33 @@ export class TokenService {
     try {
       const { payload } = await jwtVerify(token, this.mediaKey, { issuer: ISSUER, audience: AUD_LINK, algorithms: ['HS256'] });
       return payload.sub ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A WebAuthn challenge the server does not store: signed, short-lived, and bound to what it is for (`for`: signing in, or adding a passkey
+   * to one account, `sub`). Anonymous requests therefore never write rows.
+   */
+  signPasskeyChallenge(challenge: string, purpose: 'login' | 'register', userId?: string, ttlSeconds = 300): Promise<string> {
+    return new SignJWT({ chal: challenge, for: purpose })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuer(ISSUER)
+      .setAudience(AUD_PASSKEY)
+      .setIssuedAt()
+      .setExpirationTime(`${ttlSeconds}s`)
+      .setSubject(userId ?? 'anonymous')
+      .sign(this.mediaKey);
+  }
+
+  /** The challenge inside a signed one, or null (wrong purpose, wrong person, expired, forged). */
+  async verifyPasskeyChallenge(token: string, purpose: 'login' | 'register', userId?: string): Promise<string | null> {
+    try {
+      const { payload } = await jwtVerify(token, this.mediaKey, { issuer: ISSUER, audience: AUD_PASSKEY, algorithms: ['HS256'] });
+      if (payload['for'] !== purpose || typeof payload['chal'] !== 'string') return null;
+      if (payload.sub !== (userId ?? 'anonymous')) return null;
+      return payload['chal'];
     } catch {
       return null;
     }

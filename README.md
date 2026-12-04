@@ -214,6 +214,7 @@ secrets, or a default database password (`notes`, `root`, …), and says which s
 | a calendar feed address | Each person renews their own in Settings (calendar feeds): the old address stops at once. |
 | share links, invitation links | Withdraw them (the notebook's Share dialog, team settings → Invitations) and make new ones. |
 | sessions | A person ends theirs in Settings → Sessions; changing the password ends all the others. |
+| `MFA_ENCRYPTION_KEY` | Set the new key, move the old one to `MFA_ENCRYPTION_KEY_OLD`, restart: authenticator-app secrets are re-sealed the next time each is used; remove the old key after a few weeks (a secret still on it stops working). |
 
 ### Backups and restore
 
@@ -279,7 +280,7 @@ COOKIE_SAMESITE=strict                       # fine when site and API share a re
 ```
 
 The live connection (`/api/realtime`, Socket.IO) goes to the API's origin as well. If the website is served by a static host with its own
-Content-Security-Policy, `connect-src` must list the API's `ws://`/`wss://` address next to its `http(s)://` one (the `http:` form does not cover WebSockets). With voice channels it must also list the media server's `wss://` and `https://` origin (`LIVEKIT_URL`) in `connect-src` and `media-src`.
+Content-Security-Policy, `connect-src` must list the API's `ws://`/`wss://` address next to its `http(s)://` one (the `http:` form does not cover WebSockets). With voice channels it must also list the media server's `wss://` and `https://` origin (`LIVEKIT_URL`) in `connect-src` and `media-src`. Camera backgrounds compile WebAssembly in the browser, so `script-src` must also contain `'wasm-unsafe-eval'` (it allows WebAssembly only, not `eval()` of text); without it the background options report a failure and the camera stays plain.
 
 Same-site subdomains (`strict`) are the setup to prefer: browsers are phasing out cross-site cookies, so `none` may stop working.
 Images and videos from `/api/media` may be embedded by the websites named in `APP_URL` and `CORS_ORIGINS` (judged by the `Origin`/`Referer` the browser sends, which by default is the site's origin); nothing else is made embeddable.
@@ -444,6 +445,8 @@ Markdown (bold, italic, strike, code and fenced code, quotes, lists, links; no H
 (pictures show inline with a lightbox; the type is checked by its bytes), unread counts, "jump to first unread", search inside a channel (accents and
 case ignored), slowmode, archiving and per-channel permissions. Who may do what follows the team's roles and the project's overwrites, with a category's
 and the channel's own overwrites on top (**Channel settings → Who can see and use it**); a channel someone cannot see answers 404 everywhere.
+People who manage channels reorder them by dragging: text and voice channels (a voice channel takes the people in its call along) within a list or into a
+category, and categories by their grip handle; the order is the same on every device.
 Messages and files count toward the team's or project's storage (text as documents). Offline you can still read the last 200 messages of each
 channel you opened, and what you write is queued and sent in order when the connection is back (each message is sent under its own id, so a retry never
 duplicates it). Without `READ_MESSAGE_HISTORY` a person only sees what was said after they first opened the channel.
@@ -523,6 +526,21 @@ Nobody moderates the owner or someone ranked at or above them, and every action 
 join muted, push to talk with the key you choose, and a microphone test. If the browser blocks the microphone the page says how to allow it, and you can still listen.
 The desktop app allows the microphone, camera and screen **only for the OS_Planner site** and asks which screen or window to share every time.
 
+**Sounds.** Short sounds tell people what happens in a call without looking: you join or leave, somebody else joins or leaves, somebody starts or stops sharing their screen (and you do),
+you mute or deafen yourself, a moderator mutes, unmutes or moves you, the connection drops and comes back. *Settings → Voice and video → Sounds* has one volume, one switch per group
+(people, screen sharing, your own microphone and deafen, moderation, connection) and a ▶ preview for each; it is per device, all on at 70 % at first. Nothing is ever only a sound: every event
+also shows on the screen. Sounds follow the speaker you chose; while you are deafened only the sounds of your own actions play, and a burst (ten people joining at once) makes one sound.
+The files are in `apps/web/public/sounds/` (CC0, small; sources and licences in its `CREDITS.md`), are loaded with the first join and kept by the service worker, so they also play offline.
+For tests, every sound that is asked for (played or not) is announced with a `window` event `os-planner:sound` (`detail: { id }`).
+
+**Camera backgrounds.** *Settings → Voice and video → Camera background* (and the small button next to the camera in the call bar) blurs the background of your camera (light or strong) or replaces it with a picture:
+six that come with the app (`apps/web/public/backgrounds/`, drawn by the project, CC0) or up to six of your own. The person is cut out **in your browser**; only the finished video is sent, and nothing about it,
+including your own pictures (shrunk to 1280 px on a canvas and kept in this device's database), is uploaded or stored on the server. The choice is remembered per device and applies to the camera only, never to a shared screen.
+The first time one is used the browser fetches the segmentation model and its WebAssembly runtime (about 9 MB) from **your own site** (`/mediapipe/`, copied at build time from `@mediapipe/tasks-vision` and `scripts/assets/selfie_segmenter.tflite`, never from a CDN),
+and caches them. If a background cannot run (an old browser, no WebGL 2, the files blocked) the options are hidden or the camera simply goes on without one, and a message says why. A computer with two cores or fewer gets a hint that strong blur and pictures may be slow;
+while a background is on the camera is captured at 720p/30 fps at most. It needs `'wasm-unsafe-eval'` in the Content-Security-Policy (the server sends it; see "Pointing the website and apps at an API" for a static host in front).
+To change the shipped pictures edit `scripts/make-backgrounds.mjs` and run it.
+
 ## Co-editing
 
 Every page is a Yjs document (`PageYDoc`), edited through Hocuspocus at `/api/collab` on the API's own HTTP server, **also when only one person is in it**: there is one
@@ -595,13 +613,25 @@ a task moves it to the board's Done column. Deleting puts it in the board's tras
 **Labels** belong to a team, a project or a person. A team's labels (unless marked *not for projects below*) can also be used in its projects and sub-projects, never the
 other way round. Deleting a label takes it off every task.
 
+**Sub-labels and tabs.** A label can have sub-labels, one level deep: `sprint` with `sprint:01` and `sprint:02` (type `sprint:01` in the new-label field, or use *Add sub-label*).
+A sub-label lives in its parent's space, follows its *not for projects below* setting, is drawn as a two-part chip and is **exclusive**: a task holds one label of each family
+(sprint, status, version…), so picking `sprint:02` swaps out `sprint:01` (the task panel says so, and the history records the swap). The server never refuses such a change: when
+an offline device sends two labels of one family, the one that is new to the task stays (the last one if several are) and the others are dropped. Names with a `:` cannot be
+typed any more, and a label cannot be moved under another one later. Labels you already named `parent:value` can be turned into sub-labels in one go (the labels window offers
+it; it shows what will happen first, and a task that holds several labels of one family keeps the last in natural order). Deleting a parent deletes its sub-labels (the window
+shows how many tasks and tabs that touches).
+Every board can have **tabs**: a tab is a saved label filter (the same columns, only the tasks that carry that label or one of its sub-labels), the same for everybody who sees the
+board. People with *Manage boards* add, reorder and remove them; a tab on a parent label has sub-tabs *All*, one per sub-label and *None*. The tabs work in the Board and the List
+view, add up with the filter bar, and are in the address (`?tab=`, `?sub=`); each device remembers the last tab of a board. The list can also be grouped by label family.
+Deleting a label, or making it *not for projects below*, removes the tabs that point at it from the boards that can no longer use it.
+
 **Who may do what** (permissions *View boards*, *Create tasks*, *Edit tasks*, *Assign tasks*, *Manage boards*, *Manage labels*; a board can have its own **Who can see this…**):
 looking needs *View boards*; adding tasks and comments needs *Create tasks*; changing a task's priority, dates and labels needs *Edit tasks*, but whoever made a task or is assigned
 to it may change its title, description, checklist and done state, and move it; assigning needs *Assign tasks*, and only people who can see the board can be assigned (anyone else is
 refused with a clear message); columns need *Manage boards*; labels *Manage labels*. A board somebody may not see answers 404 everywhere and disappears from their device at the next sync.
 
 **Offline.** Boards and tasks of the spaces you have opened are on your device. Creating, changing, moving and deleting tasks works without a connection and is sent when it
-returns (a move into a column that has filled up meanwhile is refused and the card goes back). Boards, columns, labels, comments and files are managed online.
+returns (a move into a column that has filled up meanwhile is refused and the card goes back). Boards, columns, labels, comments, files and the tabs of a board are managed online (reading the tabs, and filtering by them, works offline).
 
 **Notifications.** Being assigned a task, a comment on a task you made or work on, an `@` mention in a comment, and a task that is due within a day (once per due date) each
 put a line in the inbox (and a push message when enabled), unless you muted that team or project. The text of tasks and comments counts toward the space's storage like documents; files
@@ -713,11 +743,43 @@ instance to a team that chats, co-edits, plans and follows its calendar, as seve
   (`y-indexeddb`), so edits survive closing the tab and merge when the connection returns. Signing out wipes the device copy and warns if changes are unsynced; an
   expired session only closes it.
 - **Security.** Argon2id passwords; 15-minute access tokens in memory; rotating httpOnly refresh cookies with reuse detection;
-  strict CSP (no inline scripts, no `eval`); uploads are sniffed by magic bytes, SVG refused, JPEG EXIF stripped; every query
+  strict CSP (no inline scripts, no `eval`; `'wasm-unsafe-eval'` only so the browser may compile the camera-background WebAssembly); uploads are sniffed by magic bytes, SVG refused, JPEG EXIF stripped; every query
   is scoped to what the person may reach, and what they may not see answers exactly like what does not exist (404, same body, same time);
   a field a route does not declare is refused (400); the PDF renderer blocks every network request except the document, its
   own assets and the user's own media. See "Threat model".
 - **Plots** use a small parser (no `eval`) and are drawn as SVG, so they work under the CSP and look the same in the editor and in a PDF.
+
+## Two-step sign-in (MFA)
+
+Everybody can add a second step to their own account in **Settings → Security**; each change asks for the current password again, ends the
+person's other logins and sends a security email.
+
+| Method | What it is | Counts as "strong" |
+| --- | --- | --- |
+| Authenticator app (TOTP) | a 6-digit code from any app (RFC 6238); the secret is stored encrypted with `MFA_ENCRYPTION_KEY` | yes |
+| Passkey (WebAuthn) | a fingerprint, face, PIN or hardware key; up to 10 per account; also signs in with **no email and no password** ("Sign in with a passkey") | yes |
+| Email code | 6 digits, valid 10 minutes, one a minute, needs a verified address | no: whoever reads the mailbox (or resets the password) has it |
+| Recovery codes | 10 single-use codes (`xxxx-xxxx`) shown once when the first step is added; new ones void the old | only a way back in |
+
+- **Sign-in.** A right password answers `401 {"code":"mfa_required","challenge":…,"methods":[…]}`; only then is the second step asked
+  (`POST /api/auth/mfa/verify`). A wrong password never hints that a second step exists. A challenge lives 5 minutes and allows 5 answers; 10 wrong
+  answers lock the second step for 15 minutes (and the person is told by email). A used TOTP code cannot be played again.
+- **Sessions remember how they were started** (`amr` in the access token, kept on the refresh row and through every refresh). A session started
+  before this feature counts as a password sign-in.
+- **`MFA_REQUIRED`**: `off` (default; each person decides), `admins` (the Administration area, every `/api/admin` route and `/api/metrics` need a
+  sign-in that used an authenticator app or a passkey: `403 mfa_required_admin`), `all` (nothing but sign-in, `/api/me`, `/api/me/mfa/*` and
+  sign-out answers until the person has set up a step: `403 mfa_enrollment_required`; the website then shows the set-up screen). An email code never satisfies `admins`.
+- **Teams** can require it too (team settings → Access; only the owner, who needs a strong factor): members without one keep ordinary rights but lose
+  every management permission (and `CREATE_INVITES`, `SHARE_NOTEBOOKS`, `DELETE_PAGES` for administrators) until they enrol, on REST, sockets, voice and
+  "view as"; a banner says so. The owner is never restricted, so the owner's last strong factor cannot be removed and the team cannot be handed to someone without one.
+- **Lost the phone and the codes?** An instance administrator can reset a person's second steps (Administration → accounts → *Reset two-step*): all
+  their sessions end, the reset is audited and the person is emailed.
+- **Keys.** `MFA_ENCRYPTION_KEY` (32+ characters, not a JWT secret) turns the authenticator-app option on; losing it makes every stored secret
+  unusable. To rotate: set the new key, put the old one in `MFA_ENCRYPTION_KEY_OLD`, restart; secrets are re-sealed when used. Passkeys need the
+  site's address to be `https` (or `localhost`); `WEBAUTHN_RP_ID` (default: the host of `APP_URL`) and `WEBAUTHN_ORIGINS` only matter behind several
+  names. Changing the host later makes existing passkeys stop working.
+- **Desktop app.** Authenticator apps and recovery codes work everywhere. Passkeys depend on the shell's browser engine: Windows Hello and
+  security keys are tried, and Settings says so when the computer cannot use them (check each OS before relying on them).
 
 ## Threat model (summary)
 
@@ -733,7 +795,7 @@ instance to a team that chats, co-edits, plans and follows its calendar, as seve
 | Someone with the database | everything | backups encrypted at rest are up to you; passwords are argon2id; tokens and secrets are hashes |
 
 Not covered: a compromised server or administrator, denial of service at the network level (put the instance behind a proxy or CDN that
-absorbs it), phishing. Two-factor sign-in and OAuth are not implemented. Report a vulnerability privately to the maintainers.
+absorbs it), phishing (passkeys resist it; codes do not). OAuth sign-in is not implemented. Report a vulnerability privately to the maintainers.
 
 ## FAQ
 
@@ -760,6 +822,6 @@ absorbs it), phishing. Two-factor sign-in and OAuth are not implemented. Report 
   `.deb`/`.rpm` and the portable `.exe` do not self-update; AppImage and the Windows installer do (see "Automatic updates").
 - Categories can be moved within their notebook (not between notebooks); reordering uses Move up/down, not drag and drop.
 - Mermaid, Chart.js and KaTeX load as one ~5.8 MB script (`/print/planner-libs.js`) on first use of a diagram or chart.
-- OAuth sign-in and two-factor authentication are not implemented. Co-editing has no comments or suggestions, and earlier versions of a page are a list of snapshots (session ends, hourly, before a restore), not a full history.
+- OAuth sign-in is not implemented, and two-step sign-in has no SMS option (on purpose). Co-editing has no comments or suggestions, and earlier versions of a page are a list of snapshots (session ends, hourly, before a restore), not a full history.
 - A page that was never opened on a device is shown read-only from its saved copy until the server's version has arrived (editing it before that would duplicate its text when the two meet).
 - A notebook that was shared (or made public) has no per-page sharing, comments or suggestion mode; the public view is not indexed by search engines on purpose.

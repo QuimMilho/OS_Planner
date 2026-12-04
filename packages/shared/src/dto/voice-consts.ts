@@ -30,6 +30,8 @@ export interface FeaturesDto {
   voice: boolean;
   push: boolean;
   collab: boolean;
+  /** Two-step sign-in: what this server can do, and whether it is required (phase 22). */
+  mfa: { totp: boolean; passkey: boolean; required: 'off' | 'admins' | 'all' };
 }
 
 export interface VoiceParticipantDto {

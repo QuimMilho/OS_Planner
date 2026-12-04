@@ -46,6 +46,9 @@ export class NavContext {
   /** On a conversation (or the list of them): the sidebar shows the conversations. */
   readonly inDms = computed(() => /^\/app\/dm(?:[/?#]|$)/.test(this.url()));
 
+  /** On the server directory (Discovery). */
+  readonly inDirectory = computed(() => /^\/app\/directory(?:[/?#]|$)/.test(this.url()));
+
   private readonly channelId = computed(
     () => new RegExp(`^/app/[cv]/(${UUID})`, 'i').exec(this.url())?.[1] ?? null,
   );
@@ -73,6 +76,17 @@ export class NavContext {
 
   /** The team whose sidebar to show. */
   readonly teamId = computed(() => this.place()?.team?.id ?? this.route().teamId);
+
+  /**
+   * Which item of the rail is lit: one signal, so no two items can be lit together and none can be forgotten.
+   * Every personal screen (tasks, calendar, search, settings...) belongs to `home`.
+   */
+  readonly section = computed<'team' | 'dms' | 'directory' | 'home'>(() => {
+    if (this.teamId()) return 'team';
+    if (this.inDms()) return 'dms';
+    if (this.inDirectory()) return 'directory';
+    return 'home';
+  });
 
   /** `Team / Project / Sub-project`, each linking to its level. */
   readonly crumbs = computed<Crumb[]>(() => {

@@ -23,6 +23,9 @@ export const BOARD_LIMITS = {
   labelsPerTask: 20,
   labelsPerSpace: 200,
   labelNameMax: 40,
+  /** Sub-labels one label can have (phase 19). `labelsPerSpace` counts top-level labels only. */
+  childrenPerLabel: 100,
+  tabsPerBoard: 20,
   /** UTF-8 size of a task description (JSON). */
   descriptionBytes: 20_000,
   commentMax: 4000,
@@ -151,6 +154,19 @@ export interface LabelDto {
   description: string;
   /** A team's label is also seen by its projects (and their sub-projects). */
   inheritable: boolean;
+  /** Set on a sub-label: its parent (one level only). A child stores just its value (`01`), shown as `sprint:01`. */
+  parentId: string | null;
+  seq: number;
+  deletedAt: string | null;
+}
+
+/** A shared tab of a board: a saved label filter (phase 19). The label may belong to a space above the board's. */
+export interface BoardTabDto {
+  id: string;
+  boardId: string;
+  spaceId: string;
+  labelId: string;
+  position: string;
   seq: number;
   deletedAt: string | null;
 }
@@ -203,6 +219,8 @@ export interface BoardDetailDto {
   tasks: TaskDto[];
   /** The labels usable on this board: the space's own and the inheritable ones above it. */
   labels: LabelDto[];
+  /** The shared tabs of the board, in order (phase 19). */
+  tabs: BoardTabDto[];
   members: BoardMemberDto[];
   /** What the person may do on the board (decimal string of the permission bit field). */
   permissions: string;
@@ -341,17 +359,56 @@ export const moveTaskSchema = z.object({
 });
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>;
 
-export const createLabelSchema = z.object({
-  id: idSchema,
-  name: z.string().trim().min(1).max(BOARD_LIMITS.labelNameMax),
+/** A new label name cannot contain `:` (that is how `parent:value` is told apart; the dialog splits it before sending). */
+const labelName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(BOARD_LIMITS.labelNameMax)
+  .refine((n) => !n.includes(':'), { message: 'label_name_colon' });
+
+const labelFields = {
+  name: labelName,
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   description: z.string().max(200).optional(),
   inheritable: z.boolean().optional(),
+};
+
+export const createLabelSchema = z.object({
+  id: idSchema,
+  ...labelFields,
+  /** Makes this a sub-label of that label. Create only: a label cannot be re-parented. */
+  parentId: idSchema.optional(),
 });
 export type CreateLabelInput = z.infer<typeof createLabelSchema>;
 
-export const updateLabelSchema = createLabelSchema.omit({ id: true }).partial();
+export const updateLabelSchema = z.object(labelFields).partial();
 export type UpdateLabelInput = z.infer<typeof updateLabelSchema>;
+
+/** `POST /api/spaces/:id/labels/group`: turn labels named `parent:value` into sub-labels (a dry run reports what would happen). */
+export const groupLabelsSchema = z.object({ dryRun: z.boolean() });
+export type GroupLabelsInput = z.infer<typeof groupLabelsSchema>;
+
+export interface GroupLabelsResultDto {
+  /** Parents the run creates (the labels that already exist and get children are not counted). */
+  parents: number;
+  /** Labels turned into children. */
+  children: number;
+  /** Tasks that lose a label because they held several of one family. */
+  tasksAffected: number;
+  /** Label attachments removed from those tasks. */
+  detached: number;
+}
+
+export const createBoardTabSchema = z.object({ id: idSchema.optional(), labelId: idSchema });
+export type CreateBoardTabInput = z.infer<typeof createBoardTabSchema>;
+
+export const updateBoardTabSchema = z.object({ position: positionSchema });
+export type UpdateBoardTabInput = z.infer<typeof updateBoardTabSchema>;
+
+/** The tabs of a board in their new order (every live tab id exactly once). */
+export const orderBoardTabsSchema = z.object({ ids: z.array(idSchema).max(BOARD_LIMITS.tabsPerBoard) });
+export type OrderBoardTabsInput = z.infer<typeof orderBoardTabsSchema>;
 
 export const commentContentSchema = z.string().trim().min(1).max(BOARD_LIMITS.commentMax);
 export const createCommentSchema = z.object({ id: idSchema, content: commentContentSchema });

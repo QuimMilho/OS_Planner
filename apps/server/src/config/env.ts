@@ -222,6 +222,31 @@ const envSchema = z.object({
   LOG_FORMAT: z.enum(['text', 'json']).optional(),
   /** One line per API request (id, method, path without its query string and secrets, status, time, who). */
   LOG_REQUESTS: bool.default(true),
+  /**
+   * Two-step sign-in with an authenticator app (TOTP): the secrets are stored encrypted with this key (at least 32 characters, not the same
+   * as a JWT secret). Without it the authenticator-app option is switched off (email codes and passkeys still work). Generate one with
+   * node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))". Keep it: losing it makes every authenticator app unusable.
+   */
+  MFA_ENCRYPTION_KEY: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || undefined)
+    .refine((v) => v === undefined || v.length >= 32, 'MFA_ENCRYPTION_KEY must be at least 32 characters'),
+  /** The previous MFA_ENCRYPTION_KEY while rotating it: stored secrets made with it are still read (and rewritten with the new key on use). */
+  MFA_ENCRYPTION_KEY_OLD: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || undefined)
+    .refine((v) => v === undefined || v.length >= 32, 'MFA_ENCRYPTION_KEY_OLD must be at least 32 characters'),
+  /** Who must sign in with a second step: off (each person decides), admins (instance administrators), or all. */
+  MFA_REQUIRED: z.enum(['off', 'admins', 'all']).default('off'),
+  /** The site name passkeys are bound to: the host of APP_URL or a parent domain of it (changing it makes every passkey unusable). */
+  WEBAUTHN_RP_ID: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim().toLowerCase() || undefined),
+  /** The website origins allowed to use passkeys, comma-separated; default APP_URL. Only https (or localhost). */
+  WEBAUTHN_ORIGINS: originList,
   /** Bearer token a metrics scraper (Prometheus) uses for /api/metrics. Unset: only instance administrators' tokens are accepted. At least 32 characters. */
   METRICS_TOKEN: z
     .string()
@@ -241,6 +266,25 @@ const envSchema = z.object({
   }
   if (env.JWT_ACCESS_SECRET === env.JWT_MEDIA_SECRET) {
     ctx.addIssue({ code: 'custom', path: ['JWT_MEDIA_SECRET'], message: 'JWT_MEDIA_SECRET must differ from JWT_ACCESS_SECRET' });
+  }
+  if (env.MFA_ENCRYPTION_KEY && (env.MFA_ENCRYPTION_KEY === env.JWT_ACCESS_SECRET || env.MFA_ENCRYPTION_KEY === env.JWT_MEDIA_SECRET)) {
+    ctx.addIssue({ code: 'custom', path: ['MFA_ENCRYPTION_KEY'], message: 'MFA_ENCRYPTION_KEY must differ from the JWT secrets' });
+  }
+  if (env.MFA_ENCRYPTION_KEY_OLD && !env.MFA_ENCRYPTION_KEY) {
+    ctx.addIssue({ code: 'custom', path: ['MFA_ENCRYPTION_KEY_OLD'], message: 'MFA_ENCRYPTION_KEY_OLD only makes sense together with MFA_ENCRYPTION_KEY' });
+  }
+  {
+    const host = new URL(env.APP_URL).hostname.toLowerCase();
+    const rp = env.WEBAUTHN_RP_ID ?? host;
+    if (rp !== host && !host.endsWith(`.${rp}`)) {
+      ctx.addIssue({ code: 'custom', path: ['WEBAUTHN_RP_ID'], message: `WEBAUTHN_RP_ID must be the host of APP_URL (${host}) or a parent domain of it` });
+    }
+    for (const origin of env.WEBAUTHN_ORIGINS) {
+      const u = new URL(origin);
+      if (u.protocol !== 'https:' && u.hostname !== 'localhost') {
+        ctx.addIssue({ code: 'custom', path: ['WEBAUTHN_ORIGINS'], message: 'WEBAUTHN_ORIGINS must be https (only localhost may be http)' });
+      }
+    }
   }
   if (env.NODE_ENV === 'production') {
     for (const [name, value] of placeholderCandidates(env)) {
@@ -264,7 +308,7 @@ export const isPlaceholder = (value: string): boolean =>
   /change[-_ ]?me|replace[-_ ]?me|placeholder|your[-_ ]?secret|^(.)\1+$|^(secret|password|test|example)$/i.test(value);
 const DEFAULT_DB_PASSWORDS = new Set(['', 'notes', 'root', 'password', 'mysql', 'changeme']);
 const placeholderCandidates = (env: { [k: string]: unknown }): [string, string | undefined][] =>
-  ['JWT_ACCESS_SECRET', 'JWT_MEDIA_SECRET', 'RELEASE_TOKEN', 'LIVEKIT_API_SECRET', 'VAPID_PRIVATE_KEY', 'METRICS_TOKEN', 'SMTP_PASS'].map((k) => [k, env[k] as string | undefined]);
+  ['JWT_ACCESS_SECRET', 'JWT_MEDIA_SECRET', 'RELEASE_TOKEN', 'LIVEKIT_API_SECRET', 'VAPID_PRIVATE_KEY', 'METRICS_TOKEN', 'SMTP_PASS', 'MFA_ENCRYPTION_KEY', 'MFA_ENCRYPTION_KEY_OLD'].map((k) => [k, env[k] as string | undefined]);
 
 export type Env = z.infer<typeof envSchema>;
 
@@ -311,6 +355,15 @@ export const isHttps = (env: Env): boolean => env.APP_URL.startsWith('https://')
 
 /** JSON lines in production unless LOG_FORMAT says otherwise. */
 export const logFormat = (env: Env): 'text' | 'json' => env.LOG_FORMAT ?? (env.NODE_ENV === 'production' ? 'json' : 'text');
+
+/** The passkey relying-party id: WEBAUTHN_RP_ID, else the host of APP_URL. */
+export const webauthnRpId = (env: Env): string => env.WEBAUTHN_RP_ID ?? new URL(env.APP_URL).hostname.toLowerCase();
+
+/** The origins a passkey ceremony may come from: WEBAUTHN_ORIGINS, else the origin of APP_URL (plus CORS_ORIGINS are not included: be explicit). */
+export const webauthnOrigins = (env: Env): string[] => (env.WEBAUTHN_ORIGINS.length ? env.WEBAUTHN_ORIGINS : [new URL(env.APP_URL).origin]);
+
+/** Authenticator apps (TOTP) need the encryption key for their secrets. */
+export const totpEnabled = (env: Env): boolean => Boolean(env.MFA_ENCRYPTION_KEY);
 
 /** True when the address is listed in ADMIN_EMAILS (case-insensitive). The caller must also check that the address is verified. */
 export const isAdminEmail = (env: Env, email: string): boolean => env.ADMIN_EMAILS.includes(email.trim().toLowerCase());

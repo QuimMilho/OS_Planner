@@ -14,11 +14,11 @@ import {
   type TaskDto,
   type UpdateTaskInput,
 } from '@os-planner/shared';
-import { BOARD_LIMITS, validateTaskDescription } from '@os-planner/shared/boards';
+import { BOARD_LIMITS, droppedLabelIds, labelFullName, normalizeLabelIds, validateTaskDescription } from '@os-planner/shared/boards';
 import { newId } from '../common/crypto.js';
 import { changedKeys, guardDelete, guardUpdate } from '../common/merge-scope.js';
 import { jsonEquals } from '../common/stable-json.js';
-import { Prisma, type BoardColumn } from '../generated/prisma/client.js';
+import { Prisma, type BoardColumn, type Label } from '../generated/prisma/client.js';
 import { NotificationService } from '../notifications/notification.service.js';
 import { StorageService } from '../media/storage.service.js';
 import { ChangeSeqService } from '../prisma/change-seq.service.js';
@@ -186,9 +186,12 @@ export class TasksService {
       const bytes = taskBytes(title, doc);
       await this.quota.chargeSpace(tx, spaceId, bytes);
       const assigneeIds = [...new Set(input.assigneeIds ?? [])];
-      const labelIds = [...new Set(input.labelIds ?? [])];
+      // One label per family: when several of one are given the last wins (never an error: an offline create must not fail on it).
+      const usable = await this.labels.usable(spaceId, tx);
+      const asked = [...new Set(input.labelIds ?? [])];
+      const labelIds = normalizeLabelIds(asked, [], usable);
       await this.checkAssignees(tx, access, assigneeIds);
-      await this.labels.assertUsable(tx, spaceId, labelIds);
+      await this.labels.assertUsable(tx, spaceId, labelIds, usable);
       const checklist = input.checklist ?? [];
       await this.assertChecklistIds(tx, input.id, checklist);
 
@@ -219,6 +222,7 @@ export class TasksService {
         include: TASK_INCLUDE,
       });
       await this.access.log(tx, row.id, userId, 'created', { column: column.name });
+      for (const dropped of droppedLabelIds(asked, labelIds)) await this.access.log(tx, row.id, userId, 'unlabeled', { labelId: dropped, name: this.labelName(dropped, usable) });
       if (parent) {
         await tx.task.update({ where: { id: parent.id }, data: { seq } });
         await this.access.log(tx, parent.id, userId, 'subtask_added', { id: row.id, title });
@@ -233,11 +237,11 @@ export class TasksService {
 
   // ---------------------------------------------------------------- changing
 
-  async update(userId: string, id: string, patch: UpdateTaskInput): Promise<TaskDto> {
+  async update(userId: string, id: string, asked: UpdateTaskInput): Promise<TaskDto> {
     const ctx = this.access.live(await this.access.forUser(userId, id));
     this.access.writable(ctx);
-    const doc = patch.description !== undefined ? this.checkDescription(patch.description) : undefined;
-    const changed = this.changedFields(ctx.task, patch, doc);
+    const doc = asked.description !== undefined ? this.checkDescription(asked.description) : undefined;
+    const changed = this.changedFields(ctx.task, asked, doc);
     if (!changed.size) return toTaskDto(ctx.task);
     this.gate(ctx, userId, changed);
     const spaceId = ctx.task.spaceId;
@@ -246,6 +250,9 @@ export class TasksService {
       const seq = await this.seq.next(tx, spaceId);
       const task = await tx.task.findFirst({ where: { id, deletedAt: null }, include: TASK_INCLUDE });
       if (!task) throw notFound();
+      // One label per family (phase 19): the set is normalized first, so the merge and the rest of the update see what will be stored.
+      const usable = asked.labelIds !== undefined ? await this.labels.usable(spaceId, tx) : [];
+      const patch: UpdateTaskInput = asked.labelIds !== undefined ? { ...asked, labelIds: normalizeLabelIds(asked.labelIds, task.labels.map((l) => l.labelId), usable) } : asked;
       // Offline merge: what was asked for, against what is stored now, minus what somebody else changed since the device saw it.
       const wanted = this.changedFields(task, patch, doc);
       if (!wanted.size) return toTaskDto(task);
@@ -282,7 +289,7 @@ export class TasksService {
       }
       if (changed.has('completed')) await this.setCompleted(tx, task, !!patch.completed, data, log, seq);
       if (changed.has('assigneeIds')) await this.setAssignees(tx, task, ctx.board, patch.assigneeIds ?? [], userId, log);
-      if (changed.has('labelIds')) await this.setLabels(tx, task, patch.labelIds ?? [], log);
+      if (changed.has('labelIds')) await this.setLabels(tx, task, patch.labelIds ?? [], asked.labelIds ?? [], usable, log);
       if (changed.has('checklist')) await this.setChecklist(tx, task, patch.checklist ?? [], log);
 
       await tx.task.update({ where: { id }, data });
@@ -459,17 +466,27 @@ export class TasksService {
     if (added.length) await this.notifyAssigned(tx, task, added, actorId);
   }
 
-  private async setLabels(tx: Tx, task: TaskRow, ids: readonly string[], log: [ActivityKind, Record<string, unknown>][]): Promise<void> {
+  /** `ids` is the normalized set; `asked` what the caller sent (what normalizing dropped is logged too). The activity feed names a child `sprint:01`. */
+  private async setLabels(tx: Tx, task: TaskRow, ids: readonly string[], asked: readonly string[], usable: readonly Label[], log: [ActivityKind, Record<string, unknown>][]): Promise<void> {
     const want = [...new Set(ids)];
     const have = task.labels.map((l) => l.labelId);
     const added = want.filter((i) => !have.includes(i));
     const removed = have.filter((i) => !want.includes(i));
-    await this.labels.assertUsable(tx, task.spaceId, added);
+    await this.labels.assertUsable(tx, task.spaceId, added, usable);
     if (added.length) await tx.taskLabel.createMany({ data: added.map((labelId) => ({ taskId: task.id, labelId })) });
     if (removed.length) await tx.taskLabel.deleteMany({ where: { taskId: task.id, labelId: { in: removed } } });
-    const names = new Map((await tx.label.findMany({ where: { id: { in: [...added, ...removed] } }, select: { id: true, name: true } })).map((l) => [l.id, l.name]));
-    for (const l of added) log.push(['labeled', { labelId: l, name: names.get(l) ?? null }]);
-    for (const l of removed) log.push(['unlabeled', { labelId: l, name: names.get(l) ?? null }]);
+    const dropped = droppedLabelIds(asked, want).filter((l) => !removed.includes(l) && !have.includes(l));
+    const known = new Map(usable.map((l) => [l.id, l]));
+    const missing = [...added, ...removed, ...dropped].filter((l) => !known.has(l));
+    const extra = missing.length ? await tx.label.findMany({ where: { id: { in: missing } } }) : [];
+    const rows = [...usable, ...extra];
+    for (const l of added) log.push(['labeled', { labelId: l, name: this.labelName(l, rows) }]);
+    for (const l of [...removed, ...dropped]) log.push(['unlabeled', { labelId: l, name: this.labelName(l, rows) }]);
+  }
+
+  private labelName(id: string, rows: readonly Label[]): string | null {
+    const label = rows.find((l) => l.id === id);
+    return label ? labelFullName(label, rows) : null;
   }
 
   private async setChecklist(tx: Tx, task: TaskRow, items: readonly { id: string; text: string; done: boolean; position: string }[], log: [ActivityKind, Record<string, unknown>][]): Promise<void> {

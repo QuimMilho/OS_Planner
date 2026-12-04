@@ -92,3 +92,22 @@ None on the server. Local storage: at most 6 images of a few hundred kB.
 
 ## Definition of done
 See [overview §4.3](overview.md#43-definition-of-done-all-phases).
+
+## Result (2026-12-03)
+
+Built: `data/voice-background-ids.ts` (pure rules: stored choice reader, presets, limits, `fitWithin`, `checkSource`, slow-computer hint, `backgroundsSupported()`), `data/voice-background.ts` (`VoiceBackground`: own pictures in Dexie v11 `voiceBackgrounds`, downscale on a canvas to WebP/JPEG, lazy `import('@livekit/track-processors')`, `apply(track, pref)` that switches/sets/stops the processor with queued calls), hooks in `VoiceService` (`startCamera`, `applyBackground`, `background` signal, `VoiceTile.background`), `features/voice/background-choices.ts` (shared choices) and `background-block.ts` (Settings block with the live preview), the call-bar background button (a small popover next to the camera) in `voice-bar.ts`, `data-background` on the local tile.
+Server/build: CSP `script-src 'self' 'wasm-unsafe-eval'` (`app.setup.ts`, e2e `harness.mjs`, README), `scripts/copy-mediapipe-assets.mjs` (run by `prepare:assets`; output `apps/web/public/mediapipe/` is git-ignored, in `.dockerignore` and `.prettierignore`), `mediapipe` lazy group in `ngsw-config.json`, `application/wasm` in nginx `gzip_types`. Express already serves `.wasm` as `application/wasm` (asserted in `web.test.ts`).
+
+Decisions and deviations:
+- The segmentation model `selfie_segmenter.tflite` (250 kB, Apache-2.0) is **vendored in `scripts/assets/`**, because the npm package carries only the WASM runtime and the library's default is a CDN URL; the copy script takes it from there, so builds need no internet.
+- The preset pictures are drawn by `scripts/make-backgrounds.mjs` (canvas shapes, CC0, 8-48 kB, `apps/web/public/backgrounds/CREDITS.md`): six of them (`office`, `shelves`, `loft`, `dusk`, `mint`, `wall`). They are simple illustrations; swap in photographs (same names) if wanted.
+- Own pictures live in the per-user database (so they are wiped on an explicit sign-out), not a device-wide one. A source file over 40 MB is refused unread; the result must be at most 5 MB; SVG is refused as a type.
+- The Settings preview is started by a button (not by opening the page): a camera light that comes on by itself would surprise people. It closes when the block scrolls out of view, the tab is hidden or the page is left.
+- With a background chosen, the camera starts **with** the processor passed in the capture options, so the unprocessed picture is never published; when that fails the camera is started again plain, once, with the notice. In a call, switching blur↔picture uses the processor's `switchTo` (no gap); none → on sets a processor on the live track; on → none `stopProcessor()`.
+- "The published track has a processor" (acceptance 2) is checked through the local tile's `data-background`, which is set only after the processor was set on the track; there is no direct handle to the track from the page.
+- Support is judged by a quick synchronous check (OffscreenCanvas, VideoFrame, createImageBitmap, WebGL 2, frame source) so the options can be hidden without loading the library; the library repeats the check when it starts.
+- A real MediaPipe/GPU run works in headless Chrome (software GL), so the e2e exercises the real segmentation, not a stub.
+- e2e gotcha: a test that blocks `/mediapipe/**` must use a context with `serviceWorkers: 'block'`, because the service worker fetches the lazy group itself, out of reach of `page.route`.
+
+Checked: `ng build` + `node scripts/check-bundle.mjs` (initial 237.3 kB, no budget change; the processor and MediaPipe are in a lazy chunk), web unit 16/16 (`voice-background-ids.spec.ts` 8), `i18n-check` ok, server `web.test.ts` 11/11 (CSP policy, `application/wasm`), web e2e in `voice.e2e.mjs`: own pictures + preview + refusals, unsupported browser, blur/picture/none/blur-before-camera in a real LiveKit call with a fake camera (other person keeps receiving video; model files only from the site's origin, none before the first choice; no CSP violation), forced model failure (camera keeps running, notice, no retries).
+Open: manual acceptance 8 (Electron shell: the server's CSP applies there, not checked in the shell) and 9 (real webcam: edges, CPU of strong blur, window behind); the settings block was not run through axe.

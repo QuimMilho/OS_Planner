@@ -1,11 +1,13 @@
 import {
   type CanActivate,
   type ExecutionContext,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { MfaService } from '../auth/mfa/mfa.service.js';
 import { TokenService } from '../auth/token.service.js';
 import type { AuthUser } from '../common/auth.decorators.js';
 import { ENV, isAdminEmail, type Env } from '../config/env.js';
@@ -23,6 +25,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 export class AdminGuard implements CanActivate {
   constructor(
     private readonly tokens: TokenService,
+    private readonly mfa: MfaService,
     private readonly prisma: PrismaService,
     @Inject(ENV) private readonly env: Env,
   ) {}
@@ -40,6 +43,8 @@ export class AdminGuard implements CanActivate {
     });
     if (!user?.emailVerifiedAt || !isAdminEmail(this.env, user.email))
       throw new NotFoundException();
+    // with MFA_REQUIRED=admins|all the administrator's area needs a sign-in that used an authenticator app or a passkey
+    if (!this.mfa.adminSessionOk(auth.amr)) throw new ForbiddenException('mfa_required_admin');
 
     req.user = auth;
     return true;

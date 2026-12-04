@@ -1,3 +1,4 @@
+import { RouterLink } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -36,6 +37,7 @@ interface Editing {
 @Component({
   selector: 'app-admin-page',
   imports: [
+    RouterLink,
     FormsModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -46,6 +48,14 @@ interface Editing {
   template: `
     <div class="wrap">
       <h1>{{ 'admin.title' | transloco }}</h1>
+
+      @if (needsMfa()) {
+        <p class="mfa-needed" role="alert" data-admin-mfa>
+          <mat-icon>shield</mat-icon>
+          {{ 'admin.mfaNeeded' | transloco }}
+          <a routerLink="/app/settings" fragment="security">{{ 'admin.mfaSetUp' | transloco }}</a>
+        </p>
+      }
 
       @if (stats(); as s) {
         <section class="stats" [attr.aria-label]="'admin.stats' | transloco">
@@ -115,6 +125,11 @@ interface Editing {
                   <button mat-stroked-button type="button" data-edit (click)="edit(u)">
                     {{ 'admin.edit' | transloco }}
                   </button>
+                  @if (u.mfa) {
+                    <button mat-button type="button" data-mfa-reset (click)="resetMfa(u)">
+                      {{ 'admin.mfaReset' | transloco }}
+                    </button>
+                  }
                 </td>
               </tr>
               @if (editing(); as e) {
@@ -281,6 +296,8 @@ interface Editing {
     </div>
   `,
   styles: `
+    .mfa-needed { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid color-mix(in srgb, #e8590c 50%, var(--border)); border-radius: 12px; background: color-mix(in srgb, #e8590c 10%, var(--surface)); }
+    .mfa-needed mat-icon { color: #e8590c; }
     .wrap {
       max-width: 920px;
       margin: 0 auto;
@@ -420,6 +437,8 @@ export class AdminPage implements OnInit {
   readonly next = signal<string | null>(null);
   readonly query = signal('');
   readonly editing = signal<Editing | null>(null);
+  /** The server wants a sign-in that used an authenticator app or a passkey before it shows this area (MFA_REQUIRED). */
+  readonly needsMfa = signal(false);
   private readonly search$ = new Subject<string>();
   private readonly dialogs = inject(Dialogs);
 
@@ -613,8 +632,28 @@ export class AdminPage implements OnInit {
     );
   }
 
+  /** Somebody lost their authenticator app and recovery codes: remove their second steps and sign them out everywhere. */
+  async resetMfa(u: AdminUserDto): Promise<void> {
+    const sure = await this.dialogs.confirm({
+      titleKey: 'admin.mfaResetTitle',
+      messageKey: 'admin.mfaResetMessage',
+      params: { name: u.displayName, email: u.email },
+      confirmKey: 'admin.mfaReset',
+      danger: true,
+    });
+    if (!sure) return;
+    try {
+      await firstValueFrom(this.http.post(`/api/admin/users/${u.id}/mfa/reset`, {}));
+      this.users.update((list) => list.map((x) => (x.id === u.id ? { ...x, mfa: false } : x)));
+      this.notify.info('admin.mfaResetDone');
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
   private fail(e: unknown): void {
     const code = toProblem(e).code;
+    if (code === 'mfa_required_admin') return void this.needsMfa.set(true);
     this.notify.error(code === 'offline' ? 'errors.offline' : 'errors.generic');
   }
 }

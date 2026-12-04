@@ -70,7 +70,7 @@ export interface SpaceChanged {
 
 /** Server → client: `session.revoked` (the connection closes right after). */
 export interface SessionRevoked {
-  reason: 'signed_out' | 'password_changed' | 'revoked';
+  reason: 'signed_out' | 'password_changed' | 'revoked' | 'mfa_changed';
 }
 
 /** The names of the events the server sends. Features add their own in their phase. */
@@ -97,6 +97,10 @@ export const BOARD_EVENTS = {
   labelCreated: 'label.created',
   labelUpdated: 'label.updated',
   labelDeleted: 'label.deleted',
+  /** Phase 19: the tabs of a board (room `board:<id>` gets the row, `space:<id>` only the ids). */
+  tabCreated: 'board.tab.created',
+  tabUpdated: 'board.tab.updated',
+  tabDeleted: 'board.tab.deleted',
 } as const;
 
 /**

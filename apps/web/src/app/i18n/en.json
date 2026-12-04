@@ -260,7 +260,31 @@
     "resend": "Resend email",
     "verifySent": "We sent you a new confirmation email.",
     "verifyBanner": "Please confirm your email address. We sent you a link.",
-    "verifyBannerUploads": "Confirm your email address to upload images and videos and to export PDFs. Files wait on this device until then."
+    "verifyBannerUploads": "Confirm your email address to upload images and videos and to export PDFs. Files wait on this device until then.",
+    "mfa": {
+      "title": "Confirm it is you",
+      "hint": {
+        "totp": "Enter the 6-digit code from your authenticator app.",
+        "email": "We can email you a 6-digit code.",
+        "recovery": "Enter one of your recovery codes. Each one works only once.",
+        "passkey": "Use your passkey: your device will ask you to confirm."
+      },
+      "use": {
+        "totp": "Use my authenticator app",
+        "email": "Email me a code instead",
+        "recovery": "Use a recovery code",
+        "passkey": "Use a passkey"
+      },
+      "code": "Code",
+      "recoveryCode": "Recovery code",
+      "verify": "Verify",
+      "sendCode": "Email me the code",
+      "sent": "The code is on its way. It is valid for 10 minutes.",
+      "sendAgain": "Send it again",
+      "back": "Back to sign in",
+      "passkeySignIn": "Sign in with a passkey",
+      "usePasskey": "Continue with passkey"
+    }
   },
   "errors": {
     "generic": "Something went wrong. Please try again.",
@@ -279,7 +303,22 @@
     "rateLimited": "You are sending messages too quickly. Wait a moment.",
     "slowmode": "This channel is in slowmode: wait a little before your next message.",
     "linkInvalid": "This link does not work. It may have expired, been revoked, or never existed.",
-    "voiceUnavailable": "Voice and video are not available here."
+    "voiceUnavailable": "Voice and video are not available here.",
+    "mfa_invalid": "That did not work: the code is wrong or has expired.",
+    "mfa_locked": "Too many wrong answers. Two-step sign-in is locked for 15 minutes.",
+    "mfa_cooldown": "A code was just sent. Wait a minute before asking for another.",
+    "mfa_owner_required": "The owner of a team that requires two-step sign-in must keep an authenticator app or a passkey.",
+    "mfa_required_admin": "The administrator area needs a sign-in with an authenticator app or a passkey.",
+    "mfa_enrollment_required": "This server requires two-step sign-in. Set one up first.",
+    "passkey_limit": "You can have at most 10 passkeys.",
+    "passkey_invalid": "The passkey could not be added. Try again.",
+    "passkey_exists": "That passkey is already registered.",
+    "passkey_unsupported": "This browser cannot use passkeys.",
+    "email_not_verified": "Verify your email address first.",
+    "totp_unavailable": "Authenticator apps are not available on this server.",
+    "totp_exists": "An authenticator app is already set up.",
+    "email_exists": "The email code is already on.",
+    "mfa_not_enabled": "Two-step sign-in is not on."
   },
   "theme": {
     "system": "Same as device",
@@ -328,7 +367,53 @@
       "sendWithCtrlHint": "Enter then starts a new line. Shift+Enter always does."
     },
     "notifications": "Notifications",
-    "voice": "Voice and video"
+    "voice": "Voice and video",
+    "security": {
+      "title": "Security",
+      "onStrong": "Two-step sign-in is on.",
+      "onWeak": "Two-step sign-in is on with an email code only. Add an authenticator app or a passkey for more protection.",
+      "off": "Two-step sign-in is off. Add a second step so a stolen password is not enough.",
+      "required": {
+        "admins": "This server requires administrators to sign in with an authenticator app or a passkey.",
+        "all": "This server requires everybody to use two-step sign-in."
+      },
+      "enrollTitle": "Set up two-step sign-in",
+      "enrollIntro": "This server requires two-step sign-in. Add an authenticator app or a passkey to continue.",
+      "enrollContinue": "Continue",
+      "desktopNote": "In the desktop app, passkeys may not be available on this computer. An authenticator app works everywhere.",
+      "codesTitle": "Your recovery codes",
+      "codesHint": "Keep them somewhere safe. They are shown only now, and each works once if you lose your other second step.",
+      "copy": "Copy",
+      "copied": "Copied.",
+      "download": "Download",
+      "codesSaved": "I have saved them",
+      "password": "Your current password",
+      "passwordHint": "Needed for every change below.",
+      "totp": "Authenticator app",
+      "totpOn": "On. You are asked for a code from the app when you sign in.",
+      "totpHint": "A code from an app such as your phone’s authenticator.",
+      "unavailable": "Not available on this server",
+      "remove": "Remove",
+      "setUp": "Set up",
+      "totpScan": "Scan this picture with your authenticator app, then type the code it shows.",
+      "totpManual": "Or type this key into the app:",
+      "totpCode": "Code from the app",
+      "confirm": "Confirm",
+      "email": "Email code",
+      "emailHint": "A code sent to your email address when you sign in.",
+      "emailUnverified": "Verify your email address first.",
+      "emailWeak": "An email code protects less than an app or a passkey: whoever reads your email can read it. It does not count for administrators or teams that require two-step sign-in.",
+      "turnOn": "Turn on",
+      "passkeys": "Passkeys",
+      "passkeysHint": "Sign in with your fingerprint, face or a security key.",
+      "keyName": "Name of this passkey",
+      "rename": "Rename",
+      "addKey": "Add a passkey",
+      "recovery": "Recovery codes",
+      "recoveryLeft": "{{ n }} unused codes left",
+      "newCodes": "Make new codes",
+      "turnOff": "Turn off two-step sign-in"
+    }
   },
   "site": {
     "openApp": "Open OS_Planner",
@@ -449,7 +534,13 @@
       "created": "Team created.",
       "deleteTitle": "Delete team?",
       "deleteMessage": "“{{name}}” and all its projects and content will be removed. Its storage is released after 30 days."
-    }
+    },
+    "mfaNeeded": "The administrator area needs a sign-in with an authenticator app or a passkey.",
+    "mfaSetUp": "Set one up",
+    "mfaReset": "Reset two-step",
+    "mfaResetTitle": "Reset two-step sign-in?",
+    "mfaResetMessage": "{{ name }} ({{ email }}) will lose every second step and be signed out everywhere. They are told by email.",
+    "mfaResetDone": "Two-step sign-in was reset."
   },
   "rail": {
     "home": "My notes",
@@ -505,7 +596,14 @@
     "allowDMs": "Allow direct messages between members",
     "allowDMsHint": "People in this team can write to each other privately. Turning it off only matters for people who share no other team that allows it.",
     "allowPublicLinks": "Allow public links to notebooks",
-    "allowPublicLinksHint": "People who may share notebooks can make read-only links that work without an account."
+    "allowPublicLinksHint": "People who may share notebooks can make read-only links that work without an account.",
+    "mfa": {
+      "banner": "This team requires two-step sign-in. Until you set one up, your management rights here are paused.",
+      "setUp": "Set it up",
+      "require": "Require two-step sign-in",
+      "requireHint": "Members without an authenticator app or a passkey lose their management rights until they have one. You need one yourself.",
+      "ownerOnly": "Only the owner can change this."
+    }
   },
   "members": {
     "nickname": "Nickname",
@@ -879,6 +977,7 @@
     "create": "Create",
     "newChannel": "New channel",
     "newCategory": "New category",
+    "moveCategory": "Drag to move this category",
     "name": "Name",
     "nameRequired": "Give it a name.",
     "none": "No channels yet.",
@@ -1312,7 +1411,28 @@
       "due_before_start": "The due date cannot be before the start.",
       "subtask_of_subtask": "A subtask cannot have subtasks.",
       "unsupported_media_type": "Only pictures and videos can be attached.",
-      "error": "Something went wrong. Try again."
+      "error": "Something went wrong. Try again.",
+      "label_depth": "A sub-label cannot have sub-labels of its own.",
+      "label_exists": "That family already has a label with that name.",
+      "tab_limit_reached": "A board cannot have more tabs.",
+      "tab_exists": "That label already has a tab on this board."
+    },
+    "groupFamily": "Label family",
+    "family": "Family",
+    "familyNone": "No label of the family",
+    "tabs": {
+      "aria": "Board tabs",
+      "subAria": "Sub-tabs",
+      "all": "All",
+      "none": "None",
+      "add": "Add tab",
+      "addTitle": "Add a tab",
+      "pick": "Pick the label the tab filters by.",
+      "remove": "Remove tab",
+      "moveLeft": "Move left",
+      "moveRight": "Move right",
+      "menu": "Tab options",
+      "empty": "Every label already has a tab, or there are no labels yet."
     }
   },
   "column": {
@@ -1418,7 +1538,23 @@
     "inherited": "From above",
     "inheritable": "Also for projects below",
     "deleteTitle": "Delete label",
-    "deleteMessage": "Remove “{{name}}” from every task?"
+    "deleteMessage": "Remove “{{name}}” from every task?",
+    "deleteParentMessage": "Remove “{{name}}” and its {{children}} sub-labels from {{tasks}} tasks and {{tabs}} board tabs?",
+    "sub": {
+      "add": "Add sub-label",
+      "replaces": "replaces {{name}}",
+      "value": "Value",
+      "create": "Create “{{value}}” under “{{parent}}”",
+      "createNew": "Create “{{parent}}” and “{{value}}” under it",
+      "valuePlaceholder": "Value, like 01"
+    },
+    "group": {
+      "banner": "Group {{n}} labels named name:value",
+      "confirmTitle": "Group labels",
+      "confirm": "This creates {{parents}} parent labels and moves {{children}} labels under them. {{tasks}} tasks that hold several labels of one family keep the last one and lose {{detached}} others.",
+      "run": "Group",
+      "done": "Grouped {{children}} labels under {{parents}} new parents."
+    }
   },
   "myTasks": {
     "title": "My tasks",
@@ -1981,7 +2117,52 @@
       "pttHint": "Hold the key to talk. It works while this page is in front, and not while you are typing in a field.",
       "test": "Test microphone",
       "testStop": "Stop test",
-      "privacy": "Nothing is recorded. The microphone, camera and screen are only on while you are in a call, and the call bar shows when they are."
+      "privacy": "Nothing is recorded. The microphone, camera and screen are only on while you are in a call, and the call bar shows when they are.",
+      "sounds": {
+        "title": "Sounds",
+        "volume": "Volume",
+        "preview": "Preview",
+        "hint": "Short sounds tell you what happens in a call. They are only on this device, and everything they tell you is also shown on the screen.",
+        "group": {
+          "people": "People joining and leaving",
+          "stream": "Screen sharing",
+          "self": "Your own microphone and deafen",
+          "moderation": "A moderator acting on you",
+          "connection": "Connection lost and back"
+        }
+      }
+    },
+    "bar": {
+      "background": "Camera background"
+    },
+    "background": {
+      "title": "Camera background",
+      "none": "None",
+      "blurLight": "Blur (light)",
+      "blurStrong": "Blur (strong)",
+      "presets": "Pictures",
+      "own": "Your pictures",
+      "add": "Add picture",
+      "remove": "Remove picture",
+      "ownHint": "Up to {{max}} pictures. They are shrunk and kept on this device only.",
+      "limit": "You can keep up to {{max}} pictures. Remove one first.",
+      "tooBig": "That picture is too large.",
+      "notImage": "Choose a picture file (JPEG, PNG, WebP...).",
+      "addFailed": "The picture could not be added.",
+      "preview": "Preview",
+      "previewStop": "Stop preview",
+      "privacy": "Processed on this device. Nothing is uploaded.",
+      "unsupported": "This browser cannot change the camera background. The camera itself works as usual.",
+      "failed": "The background could not be used, so the camera shows no background. {{reason}}",
+      "slowHint": "This computer may be slow with this choice. Light blur is the lightest.",
+      "preset": {
+        "office": "Office",
+        "shelves": "Shelves",
+        "loft": "Loft",
+        "dusk": "Dusk",
+        "mint": "Mint",
+        "wall": "Plain wall"
+      }
     }
   }
 }

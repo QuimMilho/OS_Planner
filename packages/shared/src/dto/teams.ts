@@ -48,6 +48,8 @@ export interface TeamDto {
   allowMemberDMs: boolean;
   /** Whether people with SHARE_NOTEBOOKS may make public read links to the team notebooks. */
   allowPublicLinks: boolean;
+  /** Members without an authenticator app or passkey lose the elevated permissions (phase 22). */
+  mfaRequired: boolean;
   /** The team own space (its notebooks and sync cursor). */
   spaceId: string;
   ownerId: string | null;
@@ -69,6 +71,8 @@ export const updateTeamSchema = z
     listingTags: listingTagsSchema,
     allowMemberDMs: z.boolean(),
     allowPublicLinks: z.boolean(),
+    /** Only an owner with an authenticator app or passkey may switch it on. */
+    mfaRequired: z.boolean(),
   })
   .partial();
 export type UpdateTeamInput = z.infer<typeof updateTeamSchema>;
@@ -93,6 +97,10 @@ export interface TeamMeDto {
   projects: Record<string, string>;
   /** Join requests waiting for a decision; counted only for people who may decide (`MANAGE_MEMBERS`), else 0. */
   pendingRequests: number;
+  /** The team requires two-step sign-in for the elevated permissions. */
+  mfaRequired: boolean;
+  /** This person's elevated permissions are held back because they have no authenticator app or passkey. */
+  mfaRestricted: boolean;
 }
 
 // ---------------------------------------------------------------- admin: teams

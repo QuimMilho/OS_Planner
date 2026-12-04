@@ -16,6 +16,8 @@ export function toUserDto(user: User, env: Env, quota: QuotaDto, personalSpaceId
     emailVerified: verified,
     storageUsedBytes: quota.used,
     storageQuotaBytes: quota.limit,
+    mfaEnabled: user.mfaEnabledAt !== null,
+    mfaStrong: user.mfaStrongAt !== null,
     isAdmin: verified && isAdminEmail(env, user.email),
     quota,
     personalSpaceId,

@@ -190,6 +190,7 @@ export class TrackAttach {
         [attr.data-mic]="t.mic"
         [attr.data-camera]="t.camera"
         [attr.data-screen]="t.screen"
+        [attr.data-background]="t.local ? t.background : null"
       >
         @if (screen && t.screenTrack) {
           <video

@@ -123,6 +123,11 @@ export class TeamStore {
     return this.meByTeam().get(teamId)?.pendingRequests ?? 0;
   }
 
+  /** Does the team require two-step sign-in, and is the person (without a strong factor) held back by it? As last read. */
+  mfaRestricted(teamId: string): boolean {
+    return this.meByTeam().get(teamId)?.mfaRestricted ?? false;
+  }
+
   /** The permission set (decimal string) the person has in the team or one of its projects, as last read; null if unknown. */
   permissionsOf(teamId: string, projectId?: string): string | null {
     const me = this.meByTeam().get(teamId);
@@ -207,13 +212,14 @@ export class TeamStore {
     const db = this.dbs.db;
     await db.transaction(
       'rw',
-      [db.notebooks, db.categories, db.pages, db.contents, db.meta, db.boards, db.columns, db.tasks, db.labels, db.events],
+      [db.notebooks, db.categories, db.pages, db.contents, db.meta, db.boards, db.columns, db.tasks, db.labels, db.boardTabs, db.events],
       async () => {
         await db.tasks.where('spaceId').anyOf(spaceIds).delete();
         await db.events.where('spaceId').anyOf(spaceIds).delete();
         await db.columns.where('spaceId').anyOf(spaceIds).delete();
         await db.boards.where('spaceId').anyOf(spaceIds).delete();
         await db.labels.where('spaceId').anyOf(spaceIds).delete();
+        await db.boardTabs.where('spaceId').anyOf(spaceIds).delete();
         const pageIds = (await db.pages.where('spaceId').anyOf(spaceIds).primaryKeys()) as string[];
         await db.contents.bulkDelete(pageIds);
         await db.pages.where('spaceId').anyOf(spaceIds).delete();

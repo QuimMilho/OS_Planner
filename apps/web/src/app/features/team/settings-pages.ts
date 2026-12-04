@@ -1,3 +1,4 @@
+import { MfaBanner } from './mfa-banner';
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -106,6 +107,7 @@ const PAGE_STYLES = `
 @Component({
   selector: 'app-team-settings-page',
   imports: [
+    MfaBanner,
     RouterLink,
     MatIconModule,
     TranslocoPipe,
@@ -130,6 +132,7 @@ const PAGE_STYLES = `
             ><mat-icon>arrow_back</mat-icon>{{ team()?.name }}</a
           >
           <h1>{{ 'team.settingsTitle' | transloco }}</h1>
+          <app-mfa-banner [teamId]="teamId()" />
 
           <div class="tabs" role="tablist">
             @for (t of tabs(); track t) {

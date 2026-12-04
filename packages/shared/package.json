@@ -38,6 +38,11 @@
       "import": "./dist/ics.js",
       "require": "./dist/ics.cjs"
     },
+    "./mfa": {
+      "types": "./dist/mfa.d.ts",
+      "import": "./dist/mfa.js",
+      "require": "./dist/mfa.cjs"
+    },
     "./collab": {
       "types": "./dist/collab.d.ts",
       "import": "./dist/collab.js",

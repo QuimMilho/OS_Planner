@@ -35,7 +35,38 @@ export interface PermissionInput {
   chain?: readonly Level[];
   /** The channel inside the last project, if the question is about a channel. */
   channel?: Level;
+  /** The team requires two-step sign-in for the elevated permissions (Team.mfaRequired). */
+  mfaRequired?: boolean;
+  /** The member's account has a strong second factor (an authenticator app or a passkey; an email code is not one). */
+  mfaStrong?: boolean;
 }
+
+/**
+ * What a member without a strong second factor loses in a team that requires one: the permissions that change what other people can do.
+ * Reading, writing and talking stay. The owner is never masked (ownership is not a bit).
+ */
+export const MFA_ELEVATED: bigint =
+  Permission.ADMINISTRATOR |
+  Permission.MANAGE_TEAM |
+  Permission.MANAGE_ROLES |
+  Permission.MANAGE_MEMBERS |
+  Permission.MANAGE_PROJECTS |
+  Permission.MANAGE_CHANNELS |
+  Permission.MANAGE_MESSAGES |
+  Permission.MUTE_MEMBERS |
+  Permission.MOVE_MEMBERS |
+  Permission.MANAGE_BOARDS |
+  Permission.MANAGE_LABELS |
+  Permission.MANAGE_NOTEBOOKS |
+  Permission.MANAGE_MEETINGS |
+  Permission.VIEW_AUDIT_LOG;
+
+/** Besides the elevated bits, a holder of ADMINISTRATOR who is masked also loses what the administrator shortcut would have granted. */
+export const MFA_ADMIN_EXTRAS: bigint = Permission.CREATE_INVITES | Permission.SHARE_NOTEBOOKS | Permission.DELETE_PAGES;
+
+/** Is this member held back by the team's two-step policy? */
+export const mfaRestricted = (input: Pick<PermissionInput, 'mfaRequired' | 'mfaStrong'>): boolean =>
+  input.mfaRequired === true && input.mfaStrong !== true;
 
 /**
  * Permissions that mean nothing without being able to see the container they act in. Without the
@@ -125,6 +156,8 @@ function applyLevel(
 /**
  * What a member may do in a context. Pure and total: any input gives an answer.
  *
+ *  0. A member held back by the team's two-step policy (`mfaRestricted`) loses the elevated bits at the end of every step below, and the
+ *     ADMINISTRATOR shortcut does not apply to them (the owner is never held back).
  *  1. The team's owner, or anyone holding ADMINISTRATOR (through @everyone or a role), has everything.
  *  2. Otherwise start from @everyone plus every role the member holds.
  *  3. Walk the tree from the root project down to the context's project, then the channel. At each
@@ -141,11 +174,15 @@ export function computePermissions(input: PermissionInput): bigint {
 
   let base = input.everyone;
   for (const id of memberRoleIds) base |= roles[id]!;
-  if ((base & Permission.ADMINISTRATOR) !== 0n) return ALL_PERMISSIONS;
+  const restricted = mfaRestricted(input);
+  const isAdmin = (base & Permission.ADMINISTRATOR) !== 0n;
+  if (isAdmin && !restricted) return ALL_PERMISSIONS;
 
   let set = base;
   for (const level of input.chain ?? []) set = applyLevel(set, level, input.userId, memberRoleIds);
   set = applyLevel(set, input.channel, input.userId, memberRoleIds);
+  // After the overwrites, so an overwrite cannot hand an elevated bit back.
+  if (restricted) set &= ~(MFA_ELEVATED | (isAdmin ? MFA_ADMIN_EXTRAS : 0n));
 
   return maskUnviewable(set & ALL_PERMISSIONS);
 }

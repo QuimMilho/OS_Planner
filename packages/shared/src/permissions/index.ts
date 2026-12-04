@@ -13,7 +13,10 @@ export {
 } from './bits';
 export {
   GATED_BY,
+  MFA_ADMIN_EXTRAS,
+  MFA_ELEVATED,
   computePermissions,
+  mfaRestricted,
   maskUnviewable,
   type Level,
   type Overwrite,

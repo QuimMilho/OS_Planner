@@ -260,7 +260,31 @@
     "resend": "Reenviar email",
     "verifySent": "Enviámos-lhe um novo email de confirmação.",
     "verifyBanner": "Confirme o seu endereço de email. Enviámos-lhe uma ligação.",
-    "verifyBannerUploads": "Confirme o seu endereço de email para carregar imagens e vídeos e exportar PDF. Até lá, os ficheiros aguardam neste dispositivo."
+    "verifyBannerUploads": "Confirme o seu endereço de email para carregar imagens e vídeos e exportar PDF. Até lá, os ficheiros aguardam neste dispositivo.",
+    "mfa": {
+      "title": "Confirme que é você",
+      "hint": {
+        "totp": "Introduza o código de 6 dígitos da sua aplicação de autenticação.",
+        "email": "Podemos enviar-lhe um código de 6 dígitos por email.",
+        "recovery": "Introduza um dos seus códigos de recuperação. Cada um só funciona uma vez.",
+        "passkey": "Use a sua chave de acesso: o seu dispositivo vai pedir-lhe confirmação."
+      },
+      "use": {
+        "totp": "Usar a minha aplicação de autenticação",
+        "email": "Enviar-me antes um código por email",
+        "recovery": "Usar um código de recuperação",
+        "passkey": "Usar uma chave de acesso"
+      },
+      "code": "Código",
+      "recoveryCode": "Código de recuperação",
+      "verify": "Verificar",
+      "sendCode": "Enviar-me o código por email",
+      "sent": "O código vai a caminho. É válido durante 10 minutos.",
+      "sendAgain": "Enviar de novo",
+      "back": "Voltar ao início de sessão",
+      "passkeySignIn": "Iniciar sessão com uma chave de acesso",
+      "usePasskey": "Continuar com a chave de acesso"
+    }
   },
   "errors": {
     "generic": "Algo correu mal. Tente novamente.",
@@ -279,7 +303,22 @@
     "rateLimited": "Está a enviar mensagens depressa demais. Aguarde um momento.",
     "slowmode": "Este canal está em modo lento: aguarde um pouco antes da próxima mensagem.",
     "linkInvalid": "Esta ligação não funciona. Pode ter expirado, ter sido revogada ou nunca ter existido.",
-    "voiceUnavailable": "A voz e o vídeo não estão disponíveis aqui."
+    "voiceUnavailable": "A voz e o vídeo não estão disponíveis aqui.",
+    "mfa_invalid": "Não funcionou: o código está errado ou expirou.",
+    "mfa_locked": "Demasiadas respostas erradas. O início de sessão em dois passos está bloqueado durante 15 minutos.",
+    "mfa_cooldown": "Acabou de ser enviado um código. Espere um minuto antes de pedir outro.",
+    "mfa_owner_required": "O proprietário de uma equipa que exige início de sessão em dois passos tem de manter uma aplicação de autenticação ou uma chave de acesso.",
+    "mfa_required_admin": "A área de administração exige um início de sessão com uma aplicação de autenticação ou uma chave de acesso.",
+    "mfa_enrollment_required": "Este servidor exige início de sessão em dois passos. Configure-o primeiro.",
+    "passkey_limit": "Pode ter no máximo 10 chaves de acesso.",
+    "passkey_invalid": "Não foi possível adicionar a chave de acesso. Tente de novo.",
+    "passkey_exists": "Essa chave de acesso já está registada.",
+    "passkey_unsupported": "Este navegador não consegue usar chaves de acesso.",
+    "email_not_verified": "Verifique primeiro o seu endereço de email.",
+    "totp_unavailable": "As aplicações de autenticação não estão disponíveis neste servidor.",
+    "totp_exists": "Já existe uma aplicação de autenticação configurada.",
+    "email_exists": "O código por email já está ligado.",
+    "mfa_not_enabled": "O início de sessão em dois passos não está ligado."
   },
   "theme": {
     "system": "Igual ao dispositivo",
@@ -328,7 +367,53 @@
       "sendWithCtrlHint": "O Enter passa então a mudar de linha. O Shift+Enter faz sempre isso."
     },
     "notifications": "Notificações",
-    "voice": "Voz e vídeo"
+    "voice": "Voz e vídeo",
+    "security": {
+      "title": "Segurança",
+      "onStrong": "O início de sessão em dois passos está ligado.",
+      "onWeak": "O início de sessão em dois passos está ligado só com código por email. Adicione uma aplicação de autenticação ou uma chave de acesso para maior proteção.",
+      "off": "O início de sessão em dois passos está desligado. Adicione um segundo passo para que uma palavra-passe roubada não chegue.",
+      "required": {
+        "admins": "Este servidor exige que os administradores iniciem sessão com uma aplicação de autenticação ou uma chave de acesso.",
+        "all": "Este servidor exige que todas as pessoas usem o início de sessão em dois passos."
+      },
+      "enrollTitle": "Configurar o início de sessão em dois passos",
+      "enrollIntro": "Este servidor exige início de sessão em dois passos. Adicione uma aplicação de autenticação ou uma chave de acesso para continuar.",
+      "enrollContinue": "Continuar",
+      "desktopNote": "Na aplicação de computador, as chaves de acesso podem não estar disponíveis neste computador. Uma aplicação de autenticação funciona em todo o lado.",
+      "codesTitle": "Os seus códigos de recuperação",
+      "codesHint": "Guarde-os num lugar seguro. Só são mostrados agora, e cada um funciona uma vez se perder o seu outro segundo passo.",
+      "copy": "Copiar",
+      "copied": "Copiado.",
+      "download": "Transferir",
+      "codesSaved": "Já os guardei",
+      "password": "A sua palavra-passe atual",
+      "passwordHint": "Necessária para cada alteração abaixo.",
+      "totp": "Aplicação de autenticação",
+      "totpOn": "Ligada. É pedido um código da aplicação quando inicia sessão.",
+      "totpHint": "Um código de uma aplicação, como o autenticador do telemóvel.",
+      "unavailable": "Não disponível neste servidor",
+      "remove": "Remover",
+      "setUp": "Configurar",
+      "totpScan": "Leia esta imagem com a sua aplicação de autenticação e escreva o código que ela mostra.",
+      "totpManual": "Ou escreva esta chave na aplicação:",
+      "totpCode": "Código da aplicação",
+      "confirm": "Confirmar",
+      "email": "Código por email",
+      "emailHint": "Um código enviado para o seu endereço de email quando inicia sessão.",
+      "emailUnverified": "Verifique primeiro o seu endereço de email.",
+      "emailWeak": "Um código por email protege menos do que uma aplicação ou uma chave de acesso: quem ler o seu email consegue lê-lo. Não conta para administradores nem para equipas que exigem início de sessão em dois passos.",
+      "turnOn": "Ligar",
+      "passkeys": "Chaves de acesso",
+      "passkeysHint": "Inicie sessão com a impressão digital, o rosto ou uma chave de segurança.",
+      "keyName": "Nome desta chave de acesso",
+      "rename": "Mudar o nome",
+      "addKey": "Adicionar uma chave de acesso",
+      "recovery": "Códigos de recuperação",
+      "recoveryLeft": "Restam {{ n }} códigos por usar",
+      "newCodes": "Criar novos códigos",
+      "turnOff": "Desligar o início de sessão em dois passos"
+    }
   },
   "site": {
     "openApp": "Abrir o OS_Planner",
@@ -449,7 +534,13 @@
       "created": "Equipa criada.",
       "deleteTitle": "Apagar a equipa?",
       "deleteMessage": "“{{name}}” e todos os seus projetos e conteúdo serão removidos. O espaço ocupado é libertado após 30 dias."
-    }
+    },
+    "mfaNeeded": "A área de administração exige um início de sessão com uma aplicação de autenticação ou uma chave de acesso.",
+    "mfaSetUp": "Configurar uma",
+    "mfaReset": "Repor os dois passos",
+    "mfaResetTitle": "Repor o início de sessão em dois passos?",
+    "mfaResetMessage": "{{ name }} ({{ email }}) perde todos os segundos passos e fica sem sessão em todo o lado. A pessoa é avisada por email.",
+    "mfaResetDone": "O início de sessão em dois passos foi reposto."
   },
   "rail": {
     "home": "As minhas notas",
@@ -505,7 +596,14 @@
     "allowDMs": "Permitir mensagens diretas entre membros",
     "allowDMsHint": "As pessoas desta equipa podem escrever-se em privado. Desligar só importa a quem não partilha outra equipa que o permita.",
     "allowPublicLinks": "Permitir ligações públicas para cadernos",
-    "allowPublicLinksHint": "Quem pode partilhar cadernos pode criar ligações só de leitura que funcionam sem conta."
+    "allowPublicLinksHint": "Quem pode partilhar cadernos pode criar ligações só de leitura que funcionam sem conta.",
+    "mfa": {
+      "banner": "Esta equipa exige início de sessão em dois passos. Enquanto não o configurar, os seus direitos de gestão aqui ficam suspensos.",
+      "setUp": "Configurar",
+      "require": "Exigir início de sessão em dois passos",
+      "requireHint": "Quem não tiver uma aplicação de autenticação ou uma chave de acesso perde os direitos de gestão até ter uma. Você próprio tem de ter uma.",
+      "ownerOnly": "Só o proprietário pode alterar isto."
+    }
   },
   "members": {
     "nickname": "Alcunha",
@@ -879,6 +977,7 @@
     "create": "Criar",
     "newChannel": "Novo canal",
     "newCategory": "Nova categoria",
+    "moveCategory": "Arraste para mover esta categoria",
     "name": "Nome",
     "nameRequired": "Indique um nome.",
     "none": "Ainda não há canais.",
@@ -1312,7 +1411,28 @@
       "due_before_start": "O prazo não pode ser anterior ao início.",
       "subtask_of_subtask": "Uma subtarefa não pode ter subtarefas.",
       "unsupported_media_type": "Só se podem anexar imagens e vídeos.",
-      "error": "Algo correu mal. Tente de novo."
+      "error": "Algo correu mal. Tente de novo.",
+      "label_depth": "Uma subetiqueta não pode ter subetiquetas.",
+      "label_exists": "Essa família já tem uma etiqueta com esse nome.",
+      "tab_limit_reached": "Um quadro não pode ter mais separadores.",
+      "tab_exists": "Essa etiqueta já tem um separador neste quadro."
+    },
+    "groupFamily": "Família de etiquetas",
+    "family": "Família",
+    "familyNone": "Sem etiqueta da família",
+    "tabs": {
+      "aria": "Separadores do quadro",
+      "subAria": "Subseparadores",
+      "all": "Tudo",
+      "none": "Nenhum",
+      "add": "Adicionar separador",
+      "addTitle": "Adicionar um separador",
+      "pick": "Escolha a etiqueta pela qual o separador filtra.",
+      "remove": "Remover separador",
+      "moveLeft": "Mover para a esquerda",
+      "moveRight": "Mover para a direita",
+      "menu": "Opções do separador",
+      "empty": "Todas as etiquetas já têm separador, ou ainda não há etiquetas."
     }
   },
   "column": {
@@ -1418,7 +1538,23 @@
     "inherited": "Vem de cima",
     "inheritable": "Também para os projetos abaixo",
     "deleteTitle": "Eliminar etiqueta",
-    "deleteMessage": "Remover “{{name}}” de todas as tarefas?"
+    "deleteMessage": "Remover “{{name}}” de todas as tarefas?",
+    "deleteParentMessage": "Remover “{{name}}” e as suas {{children}} subetiquetas de {{tasks}} tarefas e de {{tabs}} separadores?",
+    "sub": {
+      "add": "Adicionar subetiqueta",
+      "replaces": "substitui {{name}}",
+      "value": "Valor",
+      "create": "Criar “{{value}}” em “{{parent}}”",
+      "createNew": "Criar “{{parent}}” e “{{value}}” dentro dela",
+      "valuePlaceholder": "Valor, como 01"
+    },
+    "group": {
+      "banner": "Agrupar {{n}} etiquetas com o nome nome:valor",
+      "confirmTitle": "Agrupar etiquetas",
+      "confirm": "Isto cria {{parents}} etiquetas-mãe e move {{children}} etiquetas para dentro delas. As {{tasks}} tarefas que têm várias etiquetas da mesma família ficam com a última e perdem {{detached}}.",
+      "run": "Agrupar",
+      "done": "Agrupadas {{children}} etiquetas em {{parents}} etiquetas-mãe novas."
+    }
   },
   "myTasks": {
     "title": "As minhas tarefas",
@@ -1981,7 +2117,52 @@
       "pttHint": "Mantém a tecla premida para falar. Funciona enquanto esta página está à frente, e não enquanto escreves num campo.",
       "test": "Testar o microfone",
       "testStop": "Parar o teste",
-      "privacy": "Nada é gravado. O microfone, a câmara e o ecrã só estão ligados enquanto estás numa chamada, e a barra da chamada mostra quando estão."
+      "privacy": "Nada é gravado. O microfone, a câmara e o ecrã só estão ligados enquanto estás numa chamada, e a barra da chamada mostra quando estão.",
+      "sounds": {
+        "title": "Sons",
+        "volume": "Volume",
+        "preview": "Ouvir",
+        "hint": "Sons curtos avisam do que acontece numa chamada. Ficam só neste dispositivo, e tudo o que indicam também aparece no ecrã.",
+        "group": {
+          "people": "Pessoas a entrar e a sair",
+          "stream": "Partilha de ecrã",
+          "self": "O seu microfone e o ensurdecer",
+          "moderation": "Um moderador a agir sobre si",
+          "connection": "Ligação perdida e recuperada"
+        }
+      }
+    },
+    "bar": {
+      "background": "Fundo da câmara"
+    },
+    "background": {
+      "title": "Fundo da câmara",
+      "none": "Nenhum",
+      "blurLight": "Desfocar (leve)",
+      "blurStrong": "Desfocar (forte)",
+      "presets": "Imagens",
+      "own": "As suas imagens",
+      "add": "Adicionar imagem",
+      "remove": "Remover imagem",
+      "ownHint": "Até {{max}} imagens. São reduzidas e guardadas só neste dispositivo.",
+      "limit": "Pode guardar até {{max}} imagens. Remova uma primeiro.",
+      "tooBig": "Essa imagem é demasiado grande.",
+      "notImage": "Escolha um ficheiro de imagem (JPEG, PNG, WebP...).",
+      "addFailed": "Não foi possível adicionar a imagem.",
+      "preview": "Pré-visualizar",
+      "previewStop": "Parar pré-visualização",
+      "privacy": "Processado neste dispositivo. Nada é enviado.",
+      "unsupported": "Este navegador não consegue alterar o fundo da câmara. A câmara funciona normalmente.",
+      "failed": "Não foi possível usar o fundo, por isso a câmara aparece sem fundo. {{reason}}",
+      "slowHint": "Este computador pode ficar lento com esta escolha. O desfoque leve é o mais leve.",
+      "preset": {
+        "office": "Escritório",
+        "shelves": "Estantes",
+        "loft": "Sótão",
+        "dusk": "Anoitecer",
+        "mint": "Menta",
+        "wall": "Parede lisa"
+      }
     }
   }
 }

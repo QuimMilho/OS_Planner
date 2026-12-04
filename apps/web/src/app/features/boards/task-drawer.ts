@@ -11,7 +11,7 @@ import { Editor } from '@tiptap/core';
 import { StarterKit } from '@tiptap/starter-kit';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { comparePositions, Permission, positionBetween } from '@os-planner/shared/lite';
-import type { TaskAttachmentDto, TaskCommentDto, TaskDetailDto, TaskDto, TaskDocDto } from '@os-planner/shared';
+import type { LabelDto, TaskAttachmentDto, TaskCommentDto, TaskDetailDto, TaskDto, TaskDocDto } from '@os-planner/shared';
 import { validateTaskDescription } from '@os-planner/shared/boards';
 import { firstValueFrom } from 'rxjs';
 import { AuthStore, toProblem } from '../../core/auth-store';
@@ -25,6 +25,7 @@ import { BoardError, BoardStore } from '../../data/board-store';
 import { MediaStore } from '../../data/media-store';
 import { Dialogs } from '../../shared/dialogs';
 import { chipStyle, commentParts, errKey, failKey, formatDue, fromInput, initials, PRIORITIES, PRIORITY_ICON, toInput } from './board-util';
+import { LabelChip } from './label-chip';
 
 export interface TaskDrawerData {
   taskId: string;
@@ -37,7 +38,7 @@ export interface TaskDrawerData {
  */
 @Component({
   selector: 'app-task-drawer',
-  imports: [FormsModule, RouterLink, MatDialogModule, MatButtonModule, MatIconModule, MatMenuModule, TranslocoPipe],
+  imports: [FormsModule, RouterLink, MatDialogModule, MatButtonModule, MatIconModule, MatMenuModule, TranslocoPipe, LabelChip],
   template: `
     @if (task(); as t) {
       <div class="drawer" data-task-drawer [attr.data-task-id]="t.id">
@@ -151,16 +152,19 @@ export interface TaskDrawerData {
           <h3>{{ 'task.labels' | transloco }}</h3>
           <div class="chips">
             @for (l of taskLabels(); track l.id) {
-              <span class="lab" [style]="chip(l.color)" [attr.data-label]="l.name">{{ l.name }}</span>
+              <app-label-chip [label]="l" [parent]="parentOf(l)" [tag]="true" />
             } @empty {
               <span class="muted">{{ 'task.noLabels' | transloco }}</span>
+            }
+            @if (replaced()) {
+              <span class="muted" role="status" data-replaces>{{ 'label.sub.replaces' | transloco: { name: replaced() } }}</span>
             }
             @if (editAny()) {
               <button mat-stroked-button type="button" [matMenuTriggerFor]="labelMenu" data-action="label-menu"><mat-icon>label</mat-icon>{{ 'task.addLabel' | transloco }}</button>
               <mat-menu #labelMenu="matMenu">
                 @for (l of availableLabels(); track l.id) {
-                  <button mat-menu-item type="button" (click)="toggleLabel(l.id)" [attr.data-label-option]="l.name">
-                    <mat-icon>{{ t.labelIds.includes(l.id) ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>{{ l.name }}
+                  <button mat-menu-item type="button" (click)="toggleLabel(l.id)" [class.sub-opt]="!!l.parentId" [attr.data-label-option]="store.labelName(l)">
+                    <mat-icon>{{ t.labelIds.includes(l.id) ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>{{ store.labelName(l) }}
                   </button>
                 } @empty {
                   <span class="menu-empty muted">{{ 'label.none' | transloco }}</span>
@@ -336,7 +340,7 @@ export interface TaskDrawerData {
     .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .person { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 2px; border-radius: 14px; background: var(--surface-3); font-size: 13px; }
     .av { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--mat-sys-on-primary); font-size: 10px; font-weight: 700; }
-    .lab { padding: 2px 10px; border-radius: 12px; font-size: 13px; }
+    .sub-opt { padding-left: 28px; }
     .x { border: 0; background: none; color: inherit; opacity: 0.7; cursor: pointer; padding: 0; display: grid; place-items: center; border-radius: 50%; }
     .x:hover { opacity: 1; }
     .x mat-icon { font-size: 16px; width: 16px; height: 16px; }
@@ -417,6 +421,12 @@ export class TaskDrawer {
     return t ? all.filter((l) => t.labelIds.includes(l.id)) : [];
   });
   protected readonly availableLabels = computed(() => (this.board() ? this.store.labelsFor(this.board()!.spaceId) : []));
+  /** What the last label pick replaced (a task holds one label of each family), shown for a moment. */
+  protected readonly replaced = signal('');
+  private replacedTimer: ReturnType<typeof setTimeout> | undefined;
+  protected parentOf(l: LabelDto): LabelDto | null {
+    return l.parentId ? (this.store.labelById().get(l.parentId) ?? null) : null;
+  }
 
   // ---- what the person may do here
   private perm(bit: bigint): boolean {
@@ -575,7 +585,15 @@ export class TaskDrawer {
   }
   protected toggleLabel(id: string): void {
     const t = this.task();
-    if (t) void this.patch({ labelIds: t.labelIds.includes(id) ? t.labelIds.filter((l) => l !== id) : [...t.labelIds, id] });
+    if (!t) return;
+    const wanted = t.labelIds.includes(id) ? t.labelIds.filter((l) => l !== id) : [...t.labelIds, id];
+    // Picking a sibling swaps the label: say which one went.
+    const stored = this.store.normalizedLabels(t.spaceId, wanted, t.labelIds);
+    const gone = t.labelIds.filter((l) => l !== id && !stored.includes(l)).map((l) => this.store.labelById().get(l)).filter((l): l is LabelDto => !!l);
+    clearTimeout(this.replacedTimer);
+    this.replaced.set(gone.map((l) => this.store.labelName(l)).join(', '));
+    if (gone.length) this.replacedTimer = setTimeout(() => this.replaced.set(''), 5000);
+    void this.patch({ labelIds: wanted });
   }
 
   // ------------------------------------------------------------------ description

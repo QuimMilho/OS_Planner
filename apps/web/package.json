@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "ng": "ng",
-    "prepare:assets": "node ../../scripts/copy-print-assets.mjs",
+    "prepare:assets": "node ../../scripts/copy-print-assets.mjs && node ../../scripts/copy-mediapipe-assets.mjs",
     "start": "npm run prepare:assets && node ../../scripts/configure-web.mjs --no-prompt && ng serve",
     "build": "npm run prepare:assets && node ../../scripts/configure-web.mjs && ng build",
     "watch": "npm run prepare:assets && node ../../scripts/configure-web.mjs --no-prompt && ng build --watch --configuration development",
@@ -23,7 +23,9 @@
     "@floating-ui/dom": "^1.8.0",
     "@hocuspocus/provider": "^4.9.0",
     "@jsverse/transloco": "^8.4.0",
+    "@livekit/track-processors": "^0.9.0",
     "@os-planner/shared": "*",
+    "@simplewebauthn/browser": "^14.0.0",
     "@tiptap/core": "^3.35.0",
     "@tiptap/extension-bubble-menu": "^3.35.0",
     "@tiptap/extension-character-count": "^3.35.0",

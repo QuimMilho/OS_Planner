@@ -62,6 +62,9 @@ export interface UserDto {
   storageQuotaBytes: number;
   /** An instance administrator: listed in ADMIN_EMAILS with a verified address. */
   isAdmin: boolean;
+  /** Two-step sign-in is set up (any factor) / with an authenticator app or passkey. */
+  mfaEnabled: boolean;
+  mfaStrong: boolean;
   /** The personal storage of this account. */
   quota: QuotaDto;
   /** The account's own space: its notebooks, sync cursor and storage. */

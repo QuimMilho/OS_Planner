@@ -37,6 +37,8 @@ export interface TeamAccess {
   roles: Role[];
   /** Ids of the roles the person holds (@everyone is implicit and not listed). */
   held: ReadonlySet<string>;
+  /** Whether the person signs in with an authenticator app or a passkey; only read when the team requires two-step sign-in. */
+  mfaStrong: boolean;
 }
 
 export interface ProjectAccess {
@@ -128,6 +130,8 @@ export class PermissionService {
     held: ReadonlySet<string>,
     userId: string,
     chain: readonly ChainLevel[] = [],
+    /** Without a strong factor a member of a team that requires one loses the elevated bits (phase 22). Fails closed when left out. */
+    mfaStrong = false,
   ): PermissionInput {
     const everyone = roles.find((r) => r.isEveryone);
     const inChain = new Set(chain.map((c) => c.id));
@@ -157,6 +161,8 @@ export class PermissionService {
       roles: Object.fromEntries(usable.map((r) => [r.id, r.permissions])),
       memberRoleIds: [...held],
       chain: levels,
+      mfaRequired: team.mfaRequired,
+      mfaStrong,
     };
   }
 
@@ -184,8 +190,16 @@ export class PermissionService {
       db.memberRole.findMany({ where: { userId, role: { teamId: team.id } }, select: { roleId: true } }),
     ]);
     const heldIds = new Set(held.map((h) => h.roleId));
-    const perms = computePermissions(this.buildInput(team, roles, heldIds, userId));
-    return { team, perms, isOwner: team.ownerId === userId, roles, held: heldIds };
+    const mfaStrong = !team.mfaRequired || (await this.strongOf(db, [userId])).has(userId);
+    const perms = computePermissions(this.buildInput(team, roles, heldIds, userId, [], mfaStrong));
+    return { team, perms, isOwner: team.ownerId === userId, roles, held: heldIds, mfaStrong };
+  }
+
+  /** Which of these people have a strong second factor (an authenticator app or a passkey). */
+  async strongOf(db: Db, userIds: readonly string[]): Promise<Set<string>> {
+    if (!userIds.length) return new Set();
+    const rows = await db.user.findMany({ where: { id: { in: [...userIds] }, mfaStrongAt: { not: null } }, select: { id: true } });
+    return new Set(rows.map((r) => r.id));
   }
 
   /** The team, if it exists, is not deleted and the person belongs to it. */
@@ -206,7 +220,7 @@ export class PermissionService {
     const canManage = hasPermission(team.perms, Permission.MANAGE_PROJECTS);
     if (!isMember && !canManage) return null;
     const chain = await this.chainLevels(db, project.path);
-    const perms = computePermissions(this.buildInput(team.team, team.roles, team.held, userId, chain));
+    const perms = computePermissions(this.buildInput(team.team, team.roles, team.held, userId, chain, team.mfaStrong));
     // Managers always see their projects, or nobody could ever repair an overwrite that hides one.
     if (!canManage && !canViewAnything(perms)) return null;
     return { project, team, isMember, perms, chain: chain.map((c) => c.id) };
@@ -235,7 +249,7 @@ export class PermissionService {
       const isMember = mine.has(project.id);
       if (!isMember && !canManage) continue;
       const chain = chainIdsOf(project.path).map((id) => ({ id, overwrites: overwrites.get(id) ?? [] }));
-      const perms = computePermissions(this.buildInput(team.team, team.roles, team.held, userId, chain));
+      const perms = computePermissions(this.buildInput(team.team, team.roles, team.held, userId, chain, team.mfaStrong));
       if (!canManage && !canViewAnything(perms)) continue;
       out.push({ project, isMember, perms });
     }
@@ -266,7 +280,7 @@ export class PermissionService {
     const levels: ChainLevel[] = [...chat.levels];
     if (channel.parentId) levels.push({ id: channel.parentId, overwrites: overwrites.get(channel.parentId) ?? [] });
     levels.push({ id: channel.id, overwrites: overwrites.get(channel.id) ?? [] });
-    return computePermissions(this.buildInput(chat.team.team, chat.team.roles, chat.team.held, userId, levels));
+    return computePermissions(this.buildInput(chat.team.team, chat.team.roles, chat.team.held, userId, levels, chat.team.mfaStrong));
   }
 
   /**
@@ -315,21 +329,22 @@ export class PermissionService {
       project ? this.chainLevels(db, project.path) : [],
       this.overwritesOf(db, channel.parentId ? [channel.id, channel.parentId] : [channel.id], 'channel'),
     ]);
+    const strong = team.mfaRequired ? await this.strongOf(db, memberIds) : new Set(memberIds);
     const heldBy = new Map<string, Set<string>>();
     for (const h of held) (heldBy.get(h.userId) ?? heldBy.set(h.userId, new Set()).get(h.userId)!).add(h.roleId);
     const inProject = new Set(projectMembers.map((m) => m.userId));
 
     for (const userId of memberIds) {
       const heldIds = heldBy.get(userId) ?? new Set<string>();
-      const teamPerms = computePermissions(this.buildInput(team, roles, heldIds, userId));
+      const teamPerms = computePermissions(this.buildInput(team, roles, heldIds, userId, [], strong.has(userId)));
       let perms = teamPerms;
       if (project) {
         const canManage = hasPermission(teamPerms, Permission.MANAGE_PROJECTS);
         if (!inProject.has(userId) && !canManage) continue;
-        perms = computePermissions(this.buildInput(team, roles, heldIds, userId, chain));
+        perms = computePermissions(this.buildInput(team, roles, heldIds, userId, chain, strong.has(userId)));
         if (!canManage && !canViewAnything(perms)) continue;
       }
-      const access: TeamAccess = { team, perms: teamPerms, isOwner: team.ownerId === userId, roles, held: heldIds };
+      const access: TeamAccess = { team, perms: teamPerms, isOwner: team.ownerId === userId, roles, held: heldIds, mfaStrong: strong.has(userId) };
       const chat: ChatSpace = { space, teamId, projectId: project?.id ?? null, team: access, perms, levels: chain };
       if (hasPermission(this.channelPerms(userId, chat, channel, overwrites), Permission.VIEW_CHANNEL)) viewers.add(userId);
     }
@@ -419,7 +434,7 @@ export class PermissionService {
   /** Permissions in a notebook of a team or project: the container's, then the notebook's own overwrites. */
   notebookPerms(userId: string, chat: ChatSpace, notebookId: string, overwrites: ReadonlyMap<string, Overwrite[]>): bigint {
     const levels: ChainLevel[] = [...chat.levels, { id: notebookId, overwrites: overwrites.get(notebookId) ?? [] }];
-    return computePermissions(this.buildInput(chat.team.team, chat.team.roles, chat.team.held, userId, levels));
+    return computePermissions(this.buildInput(chat.team.team, chat.team.roles, chat.team.held, userId, levels, chat.team.mfaStrong));
   }
 
   /**
@@ -509,7 +524,7 @@ export class PermissionService {
   /** Permissions on a board of a team or project: the container's, then the board's own overwrites. */
   boardPerms(userId: string, chat: ChatSpace, boardId: string, overwrites: ReadonlyMap<string, Overwrite[]>): bigint {
     const levels: ChainLevel[] = [...chat.levels, { id: boardId, overwrites: overwrites.get(boardId) ?? [] }];
-    return computePermissions(this.buildInput(chat.team.team, chat.team.roles, chat.team.held, userId, levels));
+    return computePermissions(this.buildInput(chat.team.team, chat.team.roles, chat.team.held, userId, levels, chat.team.mfaStrong));
   }
 
   /**
@@ -629,22 +644,23 @@ export class PermissionService {
       project ? this.chainLevels(db, project.path) : [],
       this.overwritesOf(db, [board.id], 'board'),
     ]);
+    const strong = team.mfaRequired ? await this.strongOf(db, memberIds) : new Set(memberIds);
     const heldBy = new Map<string, Set<string>>();
     for (const h of held) (heldBy.get(h.userId) ?? heldBy.set(h.userId, new Set()).get(h.userId)!).add(h.roleId);
     const inProject = new Set(projectMembers.map((m) => m.userId));
 
     for (const userId of memberIds) {
       const heldIds = heldBy.get(userId) ?? new Set<string>();
-      const teamPerms = computePermissions(this.buildInput(team, roles, heldIds, userId));
+      const teamPerms = computePermissions(this.buildInput(team, roles, heldIds, userId, [], strong.has(userId)));
       let perms = teamPerms;
       if (project) {
         const canManage = hasPermission(teamPerms, Permission.MANAGE_PROJECTS);
         if (!inProject.has(userId) && !canManage) continue;
-        perms = computePermissions(this.buildInput(team, roles, heldIds, userId, chain));
+        perms = computePermissions(this.buildInput(team, roles, heldIds, userId, chain, strong.has(userId)));
         if (!canManage && !canViewAnything(perms)) continue;
       }
       const levels: ChainLevel[] = [...chain, { id: board.id, overwrites: overwrites.get(board.id) ?? [] }];
-      const final = computePermissions(this.buildInput(team, roles, heldIds, userId, levels));
+      const final = computePermissions(this.buildInput(team, roles, heldIds, userId, levels, strong.has(userId)));
       if (hasPermission(final, Permission.VIEW_BOARDS)) viewers.add(userId);
     }
     return viewers;
@@ -715,18 +731,19 @@ export class PermissionService {
       project ? db.projectMember.findMany({ where: { projectId: project.id, userId: { in: memberIds } }, select: { userId: true } }) : [],
       project ? this.chainLevels(db, project.path) : [],
     ]);
+    const strong = team.mfaRequired ? await this.strongOf(db, memberIds) : new Set(memberIds);
     const heldBy = new Map<string, Set<string>>();
     for (const h of held) (heldBy.get(h.userId) ?? heldBy.set(h.userId, new Set()).get(h.userId)!).add(h.roleId);
     const inProject = new Set(projectMembers.map((m) => m.userId));
 
     for (const userId of memberIds) {
       const heldIds = heldBy.get(userId) ?? new Set<string>();
-      const teamPerms = computePermissions(this.buildInput(team, roles, heldIds, userId));
+      const teamPerms = computePermissions(this.buildInput(team, roles, heldIds, userId, [], strong.has(userId)));
       let perms = teamPerms;
       if (project) {
         const canManage = hasPermission(teamPerms, Permission.MANAGE_PROJECTS);
         if (!inProject.has(userId) && !canManage) continue;
-        perms = computePermissions(this.buildInput(team, roles, heldIds, userId, chain));
+        perms = computePermissions(this.buildInput(team, roles, heldIds, userId, chain, strong.has(userId)));
         if (!canManage && !canViewAnything(perms)) continue;
       }
       if (hasPermission(perms, bit)) viewers.add(userId);

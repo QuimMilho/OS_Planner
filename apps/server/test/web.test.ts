@@ -10,6 +10,9 @@ let dir: string;
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'os-planner-web-'));
   await mkdir(join(dir, 'assets'));
+  await mkdir(join(dir, 'mediapipe', 'wasm'), { recursive: true });
+  // The first bytes of any WebAssembly module: enough, the type is decided by the extension.
+  await writeFile(join(dir, 'mediapipe', 'wasm', 'vision_wasm_internal.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
   await writeFile(join(dir, 'index.html'), '<!doctype html><title>OS_Planner</title><app-root></app-root>');
   await writeFile(join(dir, 'ngsw.json'), '{"configVersion":1}');
   await writeFile(join(dir, 'main-ABCD1234.js'), 'console.log("app")');
@@ -65,9 +68,19 @@ describe('serving the Angular build from the API origin', () => {
     expect((await t.http.get('/api/me')).status).toBe(401);
   });
 
+  it('serves WebAssembly with its own content type (needed to compile it while it downloads)', async () => {
+    const res = await t.http.get('/mediapipe/wasm/vision_wasm_internal.wasm');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('application/wasm');
+  });
+
   it('sends security headers with the app shell', async () => {
     const res = await t.http.get('/');
-    expect(res.headers['content-security-policy']).toContain("script-src 'self'");
+    const csp = String(res.headers['content-security-policy']);
+    const scriptSrc = /(?:^|;)\s*script-src ([^;]*)/.exec(csp)?.[1] ?? '';
+    // WebAssembly may be compiled (camera backgrounds), but scripts may still not be eval'd or inlined.
+    expect(scriptSrc.split(' ').sort()).toEqual(["'self'", "'wasm-unsafe-eval'"]);
+    expect(csp).not.toContain("'unsafe-eval'");
     expect(res.headers['x-content-type-options']).toBe('nosniff');
   });
 });

@@ -71,7 +71,8 @@ export function configureApp(app: INestApplication, env: Env): void {
         useDefaults: false,
         directives: {
           defaultSrc: ["'self'"],
-          scriptSrc: ["'self'"],
+          // 'wasm-unsafe-eval' lets the browser compile WebAssembly (the camera-background model); it does not allow eval() of strings.
+          scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
           // Angular Material and the editor set inline styles at runtime.
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'blob:', ...apiSources],

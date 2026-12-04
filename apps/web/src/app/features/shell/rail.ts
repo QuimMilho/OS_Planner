@@ -1,5 +1,5 @@
 import { Component, inject } from '@angular/core';
-import { RouterLink, RouterLinkActive } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -12,13 +12,14 @@ import { TeamStore } from '../../data/team-store';
 /** The narrow strip on the left, like Discord's: your own notes, then one button per team. */
 @Component({
   selector: 'app-rail',
-  imports: [RouterLink, RouterLinkActive, MatIconModule, MatTooltipModule, TranslocoPipe],
+  imports: [RouterLink, MatIconModule, MatTooltipModule, TranslocoPipe],
   template: `
     <nav class="rail" [attr.aria-label]="'rail.label' | transloco">
       <a
         class="item home"
         routerLink="/app"
-        [class.on]="!nav.teamId()"
+        [class.on]="nav.section() === 'home'"
+        [attr.aria-current]="nav.section() === 'home' ? 'page' : null"
         data-rail="home"
         [matTooltip]="'rail.home' | transloco"
         matTooltipPosition="right"
@@ -29,7 +30,8 @@ import { TeamStore } from '../../data/team-store';
       <a
         class="item dms"
         routerLink="/app/dm"
-        [class.on]="nav.inDms()"
+        [class.on]="nav.section() === 'dms'"
+        [attr.aria-current]="nav.section() === 'dms' ? 'page' : null"
         data-rail="dms"
         [matTooltip]="'rail.dms' | transloco"
         matTooltipPosition="right"
@@ -47,7 +49,8 @@ import { TeamStore } from '../../data/team-store';
         <a
           class="item team"
           [routerLink]="['/app/t', t.id]"
-          [class.on]="nav.teamId() === t.id"
+          [class.on]="nav.section() === 'team' && nav.teamId() === t.id"
+          [attr.aria-current]="nav.section() === 'team' && nav.teamId() === t.id ? 'page' : null"
           [style.background]="t.color"
           [attr.data-team]="t.name"
           [matTooltip]="t.name"
@@ -67,7 +70,8 @@ import { TeamStore } from '../../data/team-store';
       <a
         class="item browse"
         routerLink="/app/directory"
-        routerLinkActive="on"
+        [class.on]="nav.section() === 'directory'"
+        [attr.aria-current]="nav.section() === 'directory' ? 'page' : null"
         data-rail="directory"
         [matTooltip]="'rail.browse' | transloco"
         matTooltipPosition="right"

@@ -15,6 +15,7 @@ import {
   type Ack,
 } from '@os-planner/shared';
 import type { ZodType } from 'zod';
+import { MfaService } from '../auth/mfa/mfa.service.js';
 import { TokenService } from '../auth/token.service.js';
 import { unknownKeys } from '../common/strict-schema.pipe.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -53,6 +54,7 @@ export class RealtimeGateway implements OnApplicationBootstrap, OnModuleDestroy 
     private readonly prisma: PrismaService,
     private readonly rooms: RoomAuthorizer,
     private readonly presence: PresenceService,
+    private readonly mfa: MfaService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -98,6 +100,7 @@ export class RealtimeGateway implements OnApplicationBootstrap, OnModuleDestroy 
       typeof raw === 'string' && raw.length < 4000 ? await this.tokens.verifyAccess(raw) : null;
     if (!user?.expiresAt || !(await this.sessionAlive(user.id, user.sessionId)))
       throw new Error('unauthorized');
+    if (!(await this.mfa.enrollmentOk(user.id))) throw new Error('unauthorized'); // MFA_REQUIRED=all
 
     const open = await this.rt.socketsIn(userRoom(user.id));
     if (open.length >= REALTIME_LIMITS.socketsPerUser) throw new Error('too_many_connections');
