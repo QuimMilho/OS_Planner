@@ -133,3 +133,26 @@ Added 2026-11-28 (after the first production deployment): fixes and extras reque
   - [x] Settings → Security, admin reset, enrollment screen
   - [x] tests: shared (RFC vectors, permission mask), server (+ migration, authz), web e2e (virtual authenticator)
   - [ ] manual: real authenticator app and hardware key; Windows Hello, macOS and Linux behaviour in the desktop app
+
+Added 2026-12-04: fixes and features requested by the project owner (planned, nothing built yet).
+
+- [ ] **Phase 23**: [Fixes: Move to… and links in task descriptions](phase-23.md)
+  - [ ] "Move to…" lists the folders of the item's own space (team, project, shared notebooks), the notebook row is a top-level target, an empty state replaces the blank list
+  - [ ] a link in a task description saves (the link mark's `title` attribute is accepted, attributes are type-checked)
+  - [ ] tests: shared (real editor link), web e2e (move in a team notebook, top level, link survives a reload)
+- [ ] **Phase 24**: [Desktop: updates on close/launch, Update button, tray](phase-24.md)
+  - [ ] update state machine; download quietly, install on quit or at the next launch (splash), no silent mid-session restart
+  - [ ] bridge `updates` and `closeAction`; green Update button next to the profile button; Check for updates in the menu, Settings and tray
+  - [ ] close asks once (Exit / Keep running in the background, remembered); tray icon with Open / Check for updates / Quit; hidden-app relaunch
+  - [ ] tests: desktop unit and e2e, web e2e with a stub bridge
+  - [ ] manual: real installer-to-installer update on Windows; tray on Windows 11 and one Linux desktop
+- [ ] **Phase 25**: [Labels: custom colours and a Labels page](phase-25.md)
+  - [ ] colour field (presets, custom picker, hex, contrast warning)
+  - [ ] labels manager extracted from the dialog; Labels page per team and project with inherited labels and usage counts
+  - [ ] tests: web e2e, a11y
+- [ ] **Phase 26**: [Board columns: label columns, reordering, statuses per space](phase-26.md)
+  - [ ] remove the phase 19 tab system (migration, server, shared, web, tests, i18n)
+  - [ ] columns linked to a label (`reconcileLabelColumn` in every task writer, merge-safe); unlink when a label goes
+  - [ ] drag-reorder columns (`PUT boards/:id/columns/order`), add a column from a status or a label
+  - [ ] statuses per team/project (`SpaceStatus`), used by new boards, "Apply to existing boards"
+  - [ ] tests: shared, server (+ three migrations, authz), web e2e
