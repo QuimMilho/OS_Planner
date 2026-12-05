@@ -377,7 +377,7 @@ const labelName = z
   .trim()
   .min(1)
   .max(BOARD_LIMITS.labelNameMax)
-  .refine((n) => !n.includes(':'), { message: 'label_name_colon' });
+  .refine((n) => !n.includes(':'), { error: 'label_name_colon' });
 
 const labelFields = {
   name: labelName,

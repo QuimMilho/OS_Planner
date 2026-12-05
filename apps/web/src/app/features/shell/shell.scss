@@ -17,12 +17,6 @@
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  // The Material drawer wraps its content in a div: make it a column so the tree scrolls.
-  ::ng-deep .mat-drawer-inner-container {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
 }
 
 .side-head {

@@ -271,17 +271,18 @@ function createMainWindow(): void {
     if (isHttp(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (event, url) => {
+  win.webContents.on('will-navigate', (details) => {
+    const { url } = details;
     if (url.startsWith('file:')) return; // our own offline page
     if (origin(url) !== serverOrigin()) {
-      event.preventDefault();
+      details.preventDefault();
       if (isHttp(url)) void shell.openExternal(url);
     }
   });
 
   // A page that is going away can no longer say it is busy; the next one reports for itself.
-  win.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) webBusy = false;
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) webBusy = false;
   });
 
   // No connection and nothing cached yet: show a friendly page with a retry button instead of a blank window.

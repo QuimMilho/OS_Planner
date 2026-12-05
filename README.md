@@ -312,6 +312,8 @@ SHA-256 checksums) next to the **Install as an app** (PWA) button, and installed
 `OS_PLANNER_SERVER_URL` (asked for when not set) is baked into a build as the app's default website; people can change it from *File › Change server…*. Updates come from the `/downloads/` of the API named in the website's `config.json`.
 On a Linux machine or in CI the Linux packages build with plain `electron-builder --linux`.
 
+`npm install` prints deprecation warnings for `glob@7`, `inflight`, `rimraf@2`, `boolean` and `lodash.isequal`. They are not ours: they come from the desktop build tooling (`glob`/`inflight` from `@electron/asar` 3, `rimraf` from `electron-winstaller`, `boolean` from `@electron/get` → `global-agent`, `lodash.isequal` from `electron-updater` 6, which is the only one that ships inside the app and only for a deep-equality check). We deliberately do not force newer versions with `overrides`; they disappear when electron-builder 27 and electron-updater 7 are stable.
+
 ### Automatic updates
 
 Both kinds of app update themselves without asking, and only at a moment when nothing is lost:

@@ -31,6 +31,13 @@ button {
   font: inherit;
 }
 
+// The Material drawer wraps its content in a div: make it a column so the shell's tree scrolls.
+app-shell .side .mat-drawer-inner-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
 // Screen-reader-only text.
 .sr-only {
   position: absolute;

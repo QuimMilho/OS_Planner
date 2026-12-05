@@ -86,7 +86,7 @@ export const setOverwriteSchema = z
     deny: permissionsSchema.default('0'),
   })
   .refine((v) => ((fromString(v.allow) ?? 0n) & (fromString(v.deny) ?? 0n)) === 0n, {
-    message: 'a permission cannot be both allowed and denied',
+    error: 'a permission cannot be both allowed and denied',
     path: ['deny'],
   });
 export type SetOverwriteInput = z.infer<typeof setOverwriteSchema>;

@@ -44,7 +44,7 @@ export interface NotebookSharesDto {
 export const putShareSchema = z
   .object({ userId: idSchema.optional(), email: emailSchema.optional(), access: shareAccessSchema })
   .refine((v) => (v.userId === undefined) !== (v.email === undefined), {
-    message: 'give userId or email',
+    error: 'give userId or email',
   });
 export type PutShareInput = z.infer<typeof putShareSchema>;
 

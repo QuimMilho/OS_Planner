@@ -27,9 +27,9 @@ export const createInviteSchema = z
     maxUses: z.number().int().min(1).max(MAX_INVITE_USES).optional(),
     expiresInDays: z.number().int().min(1).max(MAX_INVITE_DAYS).optional(),
   })
-  .refine((v) => (v.email !== undefined) !== (v.link === true), { message: 'email_or_link' })
+  .refine((v) => (v.email !== undefined) !== (v.link === true), { error: 'email_or_link' })
   .refine((v) => v.email === undefined || v.maxUses === undefined, {
-    message: 'max_uses_links_only',
+    error: 'max_uses_links_only',
   });
 export type CreateInviteInput = z.infer<typeof createInviteSchema>;
 

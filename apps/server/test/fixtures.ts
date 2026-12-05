@@ -11,10 +11,8 @@ export const png = (width = 8, height = 6, color = '#3b5bdb') =>
 export const jpegWithExif = (width = 20, height = 10) =>
   sharp({ create: { width, height, channels: 3, background: '#cc3300' } })
     .jpeg()
-    .withMetadata({
-      orientation: 6,
-      exif: { IFD0: { Copyright: 'SECRET-OWNER', ImageDescription: 'taken at home' } },
-    })
+    .withMetadata({ orientation: 6 })
+    .withExif({ IFD0: { Copyright: 'SECRET-OWNER', ImageDescription: 'taken at home' } })
     .toBuffer();
 
 /** Sniffs as a JPEG and carries EXIF, but the image data is cut off, so re-encoding it fails. */
@@ -23,7 +21,7 @@ export const truncatedJpegWithExif = async () => {
     create: { width: 400, height: 400, channels: 3, background: '#123456', noise: { type: 'gaussian', mean: 128, sigma: 50 } },
   })
     .jpeg()
-    .withMetadata({ exif: { IFD0: { Copyright: 'SECRET-OWNER' } } })
+    .withExif({ IFD0: { Copyright: 'SECRET-OWNER' } })
     .toBuffer();
   return full.subarray(0, Math.floor(full.length * 0.4));
 };

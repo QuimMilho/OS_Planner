@@ -131,8 +131,8 @@ describe('what a person may type', () => {
       'example.com/a.ics',
       `https://example.com/${'a'.repeat(2100)}`,
     ])
-      expect(() => parseCalendarUrl(bad, true), bad).toThrowError(IcsFetchError);
-    expect(() => parseCalendarUrl('http://example.com/a.ics', false)).toThrowError(/ics_bad_url/);
+      expect(() => parseCalendarUrl(bad, true), bad).toThrow(IcsFetchError);
+    expect(() => parseCalendarUrl('http://example.com/a.ics', false)).toThrow(/ics_bad_url/);
   });
 });
 
@@ -524,7 +524,7 @@ describe('settings', () => {
     expect(
       icsAllowHttp(parseEnv({ ...base(), ICS_ALLOW_HTTP: 'false', NODE_ENV: 'development' })),
     ).toBe(false);
-    expect(() => parseEnv({ ...base(), ICS_ALLOW_HTTP: 'maybe' })).toThrowError(/ICS_ALLOW_HTTP/);
+    expect(() => parseEnv({ ...base(), ICS_ALLOW_HTTP: 'maybe' })).toThrow(/ICS_ALLOW_HTTP/);
   });
 
   it('reads the allowlist and the storage cap', () => {
