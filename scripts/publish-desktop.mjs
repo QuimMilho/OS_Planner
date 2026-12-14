@@ -30,12 +30,19 @@ if (!existsSync(releaseDir)) {
 const version = JSON.parse(readFileSync(resolve(root, 'apps/desktop/package.json'), 'utf8')).version;
 
 /** Works out what a file is from its name (electron-builder.yml fixes the naming scheme). */
+const NAME_SCHEMES = [
+  { os: 'windows', format: 'nsis', ending: '-win-(x64|arm64)-setup\\.exe' },
+  { os: 'windows', format: 'portable', ending: '-win-(x64|arm64)-portable\\.exe' },
+  { os: 'linux', format: 'appimage', ending: '-linux-(x64|arm64)\\.AppImage' },
+  { os: 'linux', format: 'deb', ending: '-linux-(x64|arm64)\\.deb' },
+  { os: 'linux', format: 'rpm', ending: '-linux-(x64|arm64)\\.rpm' },
+];
+
 function describe(name) {
-  if (new RegExp(`^OS_Planner-${version}-win-(x64|arm64)-setup\\.exe$`).test(name)) return { os: 'windows', arch: RegExp.$1, format: 'nsis' };
-  if (new RegExp(`^OS_Planner-${version}-win-(x64|arm64)-portable\\.exe$`).test(name)) return { os: 'windows', arch: RegExp.$1, format: 'portable' };
-  if (new RegExp(`^OS_Planner-${version}-linux-(x64|arm64)\\.AppImage$`).test(name)) return { os: 'linux', arch: RegExp.$1, format: 'appimage' };
-  if (new RegExp(`^OS_Planner-${version}-linux-(x64|arm64)\\.deb$`).test(name)) return { os: 'linux', arch: RegExp.$1, format: 'deb' };
-  if (new RegExp(`^OS_Planner-${version}-linux-(x64|arm64)\\.rpm$`).test(name)) return { os: 'linux', arch: RegExp.$1, format: 'rpm' };
+  for (const { os, format, ending } of NAME_SCHEMES) {
+    const match = new RegExp(`^OS_Planner-${version}${ending}$`).exec(name);
+    if (match) return { os, arch: match[1], format };
+  }
   return null;
 }
 

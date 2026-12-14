@@ -400,21 +400,21 @@ describe('hostile input', () => {
     `BEGIN:VEVENT\nUID:e${n}\nDTSTART:20261001T080000Z\nDTEND:20261001T090000Z\nSUMMARY:E${n}\nEND:VEVENT\n`;
 
   it('refuses what is not a calendar, nesting without end, and too many events', () => {
-    expect(() => parseIcs('hello')).toThrowError(IcsParseError);
-    expect(() => parseIcs('<html></html>')).toThrowError(/ics_not_a_calendar/);
-    expect(() => parseIcs('BEGIN:VCALENDAR\n' + 'BEGIN:X\n'.repeat(100))).toThrowError(
+    expect(() => parseIcs('hello')).toThrow(IcsParseError);
+    expect(() => parseIcs('<html></html>')).toThrow(/ics_not_a_calendar/);
+    expect(() => parseIcs('BEGIN:VCALENDAR\n' + 'BEGIN:X\n'.repeat(100))).toThrow(
       /ics_not_a_calendar/,
     );
     expect(() =>
       parseIcs(`BEGIN:VCALENDAR\n${ev(1)}${ev(2)}${ev(3)}END:VCALENDAR\n`, { maxEvents: 2 }),
-    ).toThrowError(/ics_too_many_events/);
+    ).toThrow(/ics_too_many_events/);
   });
 
   it('gives up after its time', () => {
     let t = 0;
     expect(() =>
       parseIcs(fixture('google'), { deadlineMs: 100, now: () => (t += 1000) }),
-    ).toThrowError(/ics_parse_timeout/);
+    ).toThrow(/ics_parse_timeout/);
   });
 
   it('skips broken events and counts them', () => {
